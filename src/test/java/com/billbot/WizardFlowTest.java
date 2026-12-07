@@ -218,6 +218,31 @@ class WizardFlowTest {
         assertThat(entries.count()).isZero();
     }
 
+    private static String shortDate(LocalDate d) {
+        return d.getYear() == LocalDate.now(TZ).getYear()
+                ? d.format(java.time.format.DateTimeFormatter.ofPattern("MM/dd"))
+                : d.format(java.time.format.DateTimeFormatter.ofPattern("yyyy/MM/dd"));
+    }
+
+    @Test
+    void listIsSortedByDueDateAndEscaped() {
+        LocalDate today = LocalDate.now(TZ);
+        Entry noDue = ledger.add(GROUP, ALICE, new BigDecimal("1"), "沒期限", ALICE, today, null);
+        Entry later = ledger.add(GROUP, ALICE, new BigDecimal("2"), "<b>晚</b> & 早", ALICE, today, today.plusDays(20));
+        Entry sooner = ledger.add(GROUP, ALICE, new BigDecimal("3"), "先到期", ALICE, today, today.plusDays(2));
+
+        Reply list = press(BOB, "st:u:0").edit();
+        String t = list.text();
+        // 依繳費期限排序，沒期限的最後
+        assertThat(t.indexOf("#" + sooner.getId() + " ")).isLessThan(t.indexOf("#" + later.getId() + " "));
+        assertThat(t.indexOf("#" + later.getId() + " ")).isLessThan(t.indexOf("#" + noDue.getId() + " "));
+        assertThat(list.keyboard().get(1).get(0).data()).isEqualTo("e:" + sooner.getId());
+        // 使用者輸入的內容會被跳脫，不會被當成 HTML
+        assertThat(t).contains("&lt;b&gt;晚&lt;/b&gt; &amp; 早").doesNotContain("<b><b>");
+        // 按鈕文字是純文字，不跳脫
+        assertThat(list.keyboard().get(2).get(0).text()).contains("<b>晚</b> & 早");
+    }
+
     @Test
     void overdueIsMarked() {
         LocalDate today = LocalDate.now(TZ);
@@ -225,8 +250,9 @@ class WizardFlowTest {
         Entry notYet = ledger.add(GROUP, ALICE, new BigDecimal("200"), "水費", ALICE, today, today.plusDays(1));
 
         Reply list = press(BOB, "l:" + ALICE + ":u:0").edit();
-        assertThat(list.text()).contains("｜電費｜100｜" + today.minusDays(1).format(java.time.format.DateTimeFormatter.ofPattern("yyyy/MM/dd")) + " ⚠️逾期｜❌｜");
-        assertThat(list.text()).contains("｜水費｜200｜").doesNotContain("水費｜200｜" + today.plusDays(1) + " ⚠️");
+        assertThat(list.text()).contains("⚠️ #" + late.getId() + " <b>電費</b>", "<b>100</b> 元・<b>已逾期 " + shortDate(today.minusDays(1)) + "</b>");
+        assertThat(list.text()).contains("📌 #" + notYet.getId() + " <b>水費</b>", "<b>200</b> 元・期限 " + shortDate(today.plusDays(1)));
+        assertThat(list.keyboard().get(1).get(0).text()).startsWith("⚠️ #" + late.getId());
         assertThat(press(BOB, "e:" + late.getId()).edit().text()).contains("逾期");
 
         // 已轉帳就不算逾期

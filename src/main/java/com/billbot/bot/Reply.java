@@ -7,8 +7,9 @@ import java.util.List;
  *
  * @param keyboard   訊息下方的按鈕，每個內層 List 是一列；null 表示沒有按鈕
  * @param forceReply 不為 null 時，Telegram 會幫使用者開啟「回覆這則訊息」的輸入框
+ * @param html       true 時 text 是 Telegram HTML（可用 &lt;b&gt; 等標籤，使用者輸入的內容必須先跳脫）
  */
-public record Reply(String text, List<List<Button>> keyboard, ForceReply forceReply) {
+public record Reply(String text, List<List<Button>> keyboard, ForceReply forceReply, boolean html) {
 
     public record Button(String text, String data) {
     }
@@ -18,14 +19,24 @@ public record Reply(String text, List<List<Button>> keyboard, ForceReply forceRe
     }
 
     public static Reply text(String text) {
-        return new Reply(text, null, null);
+        return new Reply(text, null, null, false);
     }
 
     public static Reply withButtons(String text, List<List<Button>> keyboard) {
-        return new Reply(text, keyboard, null);
+        return new Reply(text, keyboard, null, false);
+    }
+
+    /** text 為 Telegram HTML。 */
+    public static Reply htmlWithButtons(String html, List<List<Button>> keyboard) {
+        return new Reply(html, keyboard, null, true);
     }
 
     public static Reply prompt(String text, String placeholder, boolean selective) {
-        return new Reply(text, null, new ForceReply(placeholder, selective));
+        return new Reply(text, null, new ForceReply(placeholder, selective), false);
+    }
+
+    /** 跳脫 HTML 特殊字元，用在使用者輸入的內容（項目名稱、名字）。 */
+    public static String escape(String s) {
+        return s == null ? null : s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 }

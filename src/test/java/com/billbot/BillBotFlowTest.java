@@ -77,11 +77,12 @@ class BillBotFlowTest {
 
         // B 用 @username 查 A 的項目
         String list = say(GROUP, BOB, "/list @Alice");
-        assertThat(list).contains("Alice｜❌ 未轉帳（共 2 筆）", "編號｜提交人｜月份｜項目｜金額｜繳費期限｜已轉帳｜變更時間",
-                "#" + id + "｜Alice｜" + THIS_MONTH + "｜午餐｜1,000｜-｜❌｜", "｜Alice｜" + THIS_MONTH + "｜-｜250｜-｜❌｜", "合計：1,250");
+        assertThat(list).contains("📋 <b>Alice</b>", "❌ 未轉帳｜2 筆｜合計 <b>1,250</b>",
+                "📌 #" + id + " <b>午餐</b>（" + THIS_MONTH + "）\n　<b>1,000</b> 元・無期限\n　變更 ",
+                "<b>-</b>（" + THIS_MONTH + "）\n　<b>250</b> 元・無期限");
 
         // B 也可以回覆 A 的訊息來查
-        assertThat(say(GROUP, BOB, "/list", ALICE)).contains("Alice｜❌ 未轉帳");
+        assertThat(say(GROUP, BOB, "/list", ALICE)).contains("<b>Alice</b>", "❌ 未轉帳");
         // 自己沒有項目
         assertThat(say(GROUP, BOB, "/list")).contains("Bob 沒有未轉帳的項目");
 

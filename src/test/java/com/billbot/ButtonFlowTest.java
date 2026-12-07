@@ -107,7 +107,8 @@ class ButtonFlowTest {
         assertThat(data(memberList)).contains("l:" + ALICE + ":u:0");
 
         Reply list = press(BOB, "l:" + ALICE + ":u:0").edit();
-        assertThat(list.text()).contains("Alice｜❌ 未轉帳", "合計：1,000");
+        assertThat(list.html()).isTrue();
+        assertThat(list.text()).contains("<b>Alice</b>", "❌ 未轉帳｜1 筆｜合計 <b>1,000</b>");
         // 舊格式按鈕（l:{owner}:{page}）仍可用
         assertThat(press(BOB, "l:" + ALICE + ":0").edit().text()).isEqualTo(list.text());
         assertThat(data(list)).contains("e:" + id);
@@ -148,13 +149,15 @@ class ButtonFlowTest {
 
         // 選單的未轉帳 / 已轉帳分開列
         Reply unpaidList = press(BOB, "st:u:0").edit();
-        assertThat(unpaidList.text()).contains("❌ 未轉帳項目（共 1 筆）", "#" + lunch + "｜Bob｜" + BillBotFlowTest.THIS_MONTH + "｜午餐｜300｜-｜❌｜")
+        assertThat(unpaidList.text()).contains("❌ 未轉帳｜1 筆｜合計 <b>300</b>",
+                        "📌 #" + lunch + " <b>午餐</b>（" + BillBotFlowTest.THIS_MONTH + "）\n　<b>300</b> 元・無期限\n　Bob・")
                 .doesNotContain("房租");
         assertThat(unpaidList.keyboard().get(0).get(0).text()).isEqualTo("▶ ❌ 未轉帳 (1)");
         assertThat(unpaidList.keyboard().get(0).get(1).text()).isEqualTo("✅ 已轉帳 (1)");
 
         Reply paidList = press(BOB, "st:p:0").edit();
-        assertThat(paidList.text()).contains("✅ 已轉帳項目（共 1 筆）", "#" + rent + "｜Alice｜" + BillBotFlowTest.THIS_MONTH + "｜房租｜19,000｜-｜✅｜", "合計：19,000")
+        assertThat(paidList.text()).contains("✅ 已轉帳｜1 筆｜合計 <b>19,000</b>",
+                        "✅ #" + rent + " <b>房租</b>（" + BillBotFlowTest.THIS_MONTH + "）\n　<b>19,000</b> 元・無期限\n　Alice・")
                 .doesNotContain("午餐");
         assertThat(data(paidList)).contains("e:" + rent);
 
@@ -208,7 +211,7 @@ class ButtonFlowTest {
         for (int i = 1; i <= 10; i++) say(ALICE, "/add " + i);
 
         Reply page1 = press(ALICE, "me").edit();
-        assertThat(page1.text()).contains("共 10 筆", "合計：55");
+        assertThat(page1.text()).contains("10 筆｜合計 <b>55</b>");
         assertThat(data(page1)).filteredOn(d -> d.startsWith("e:")).hasSize(8);
         assertThat(data(page1)).contains("l:" + ALICE + ":u:1", "noop");
 

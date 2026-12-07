@@ -57,6 +57,7 @@ public class TelegramApi {
         Map<String, Object> body = new HashMap<>();
         body.put("chat_id", chatId);
         body.put("text", reply.text());
+        if (reply.html()) body.put("parse_mode", "HTML");
         if (replyToMessageId != null) {
             body.put("reply_parameters", Map.of("message_id", replyToMessageId, "allow_sending_without_reply", true));
         }
@@ -72,6 +73,7 @@ public class TelegramApi {
         body.put("chat_id", chatId);
         body.put("message_id", messageId);
         body.put("text", reply.text());
+        if (reply.html()) body.put("parse_mode", "HTML");
         body.put("reply_markup", Map.of("inline_keyboard", reply.keyboard() == null ? List.of() : buttons(reply)));
         try {
             post("/editMessageText", body, new ParameterizedTypeReference<ApiResponse<Object>>() {

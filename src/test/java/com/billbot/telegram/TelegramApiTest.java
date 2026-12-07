@@ -62,6 +62,19 @@ class TelegramApiTest {
     }
 
     @Test
+    void sendsHtmlParseModeOnlyForHtmlReplies() {
+        responses.put("sendMessage", "{\"ok\":true,\"result\":{\"message_id\":9,\"chat\":{\"id\":-100,\"type\":\"group\"}}}");
+        api.sendMessage(-100, Reply.htmlWithButtons("<b>1,000</b>", List.of(List.of(new Reply.Button("A", "menu")))), null);
+        assertThat(requests.get("sendMessage").get("parse_mode").asText()).isEqualTo("HTML");
+
+        api.editMessage(-100, 9, Reply.htmlWithButtons("<b>2</b>", List.of()));
+        assertThat(requests.get("editMessageText").get("parse_mode").asText()).isEqualTo("HTML");
+
+        api.sendMessage(-100, Reply.text("1 < 2"), null);
+        assertThat(requests.get("sendMessage").has("parse_mode")).isFalse();
+    }
+
+    @Test
     void sendsForceReply() {
         responses.put("sendMessage", "{\"ok\":true,\"result\":{\"message_id\":8,\"chat\":{\"id\":-100,\"type\":\"group\"}}}");
         api.sendMessage(-100, Reply.prompt("輸入金額", "1000", true), null);

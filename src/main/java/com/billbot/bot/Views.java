@@ -12,6 +12,7 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -33,7 +34,6 @@ public class Views {
 
     static final String PAID = "✅";
     static final String UNPAID = "❌";
-    static final String ROW_HEADER = "編號｜提交人｜月份｜項目｜金額｜繳費期限｜已轉帳｜變更時間";
 
     private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("yyyy/MM");
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("yyyy/MM/dd");
@@ -80,11 +80,48 @@ public class Views {
         return paid ? "p" : "u";
     }
 
-    /** 清單中的一列：#1｜PSE Enoch｜2026/12｜房租｜19,000｜2026/12/31｜❌｜12/07 15:58 */
-    String row(Entry e) {
-        return "#" + e.getId() + "｜" + ledger.memberLabel(e.getChatId(), e.getOwnerId())
-                + "｜" + formatMonth(e.getBillingMonth()) + "｜" + noteOf(e) + "｜" + Amounts.format(e.getAmount())
-                + "｜" + dueText(e) + "｜" + icon(e.isPaid()) + "｜" + timeFormat.format(e.getChangedAt());
+    /** 清單排序：有期限的依期限先後，沒期限的放最後，同一天依編號。 */
+    static final Comparator<Entry> BY_DUE = Comparator
+            .comparing(Entry::getDueDate, Comparator.nullsLast(Comparator.naturalOrder()))
+            .thenComparing(Entry::getId);
+
+    /**
+     * 清單中的一張卡片（Telegram HTML）：
+     * <pre>
+     * 📌 #4 <b>中信信用卡費</b>（2026/11）
+     * 　<b>79,454</b> 元・期限 12/12
+     * 　PSE Enoch・12/07 16:34
+     * </pre>
+     */
+    String card(Entry e, boolean withOwner) {
+        String mark = e.isPaid() ? PAID : overdue(e) ? "⚠️" : "📌";
+        String month = e.getBillingMonth() == null ? "" : "（" + formatMonth(e.getBillingMonth()) + "）";
+        String due = e.getDueDate() == null ? "無期限"
+                : overdue(e) ? "<b>已逾期 " + shortDate(e.getDueDate()) + "</b>"
+                : "期限 " + shortDate(e.getDueDate());
+        String who = withOwner ? Reply.escape(ledger.memberLabel(e.getChatId(), e.getOwnerId())) + "・" : "變更 ";
+        return mark + " #" + e.getId() + " <b>" + Reply.escape(noteOf(e)) + "</b>" + month + "\n"
+                + "　<b>" + Amounts.format(e.getAmount()) + "</b> 元・" + due + "\n"
+                + "　" + who + timeFormat.format(e.getChangedAt());
+    }
+
+    /** 今年的日期只顯示月/日，其他年份顯示完整日期。 */
+    String shortDate(LocalDate date) {
+        return date.getYear() == LocalDate.now(clock).getYear()
+                ? DateTimeFormatter.ofPattern("MM/dd").format(date) : formatDate(date);
+    }
+
+    /** 清單標題列：❌ 未轉帳｜3 筆｜合計 110,454 */
+    private static String listHeader(boolean paid, List<Entry> items) {
+        return icon(paid) + " " + statusName(paid) + "｜" + items.size() + " 筆｜合計 <b>"
+                + Amounts.format(sum(items)) + "</b>";
+    }
+
+    /** 卡片清單內文（含標題、分頁內的卡片、提示）。 */
+    private String cards(String title, List<Entry> page, boolean withOwner) {
+        StringBuilder sb = new StringBuilder(title).append("\n");
+        for (Entry e : page) sb.append("\n").append(card(e, withOwner)).append("\n");
+        return sb.append("\n👇 點選項目可以修改或標記轉帳").toString();
     }
 
     /** 單筆的完整資訊（多行）。 */
@@ -130,18 +167,13 @@ public class Views {
             kb.add(List.of(home()));
             return Reply.withButtons(icon(paid) + " 目前沒有" + statusName(paid) + "的項目", kb);
         }
+        items = items.stream().sorted(BY_DUE).toList();
         Page p = Page.of(items.size(), page);
-        StringBuilder sb = new StringBuilder(icon(paid) + " " + statusName(paid) + "項目（共 " + items.size() + " 筆）\n")
-                .append(ROW_HEADER).append("\n");
-        for (Entry e : items.subList(p.from, p.to)) {
-            sb.append(row(e)).append("\n");
-            kb.add(List.of(btn(buttonLabel(e, true), "e:" + e.getId())));
-        }
-        sb.append("合計：").append(Amounts.format(sum(items))).append("\n");
-        sb.append("👇 點選項目可以修改或標記轉帳");
+        List<Entry> shown = items.subList(p.from, p.to);
+        for (Entry e : shown) kb.add(List.of(btn(buttonLabel(e), "e:" + e.getId())));
         addPager(kb, p, "st:" + code(paid) + ":");
         kb.add(List.of(btn("👥 查成員項目", "mem:0"), home()));
-        return Reply.withButtons(sb.toString(), kb);
+        return Reply.htmlWithButtons(cards(listHeader(paid, items), shown, true), kb);
     }
 
     public Reply members(long chatId, int page) {
@@ -173,18 +205,13 @@ public class Views {
             kb.add(List.of(btn("➕ 記一筆", "ask:add"), home()));
             return Reply.withButtons("📭 " + who + " 沒有" + statusName(paid) + "的項目", kb);
         }
+        items = items.stream().sorted(BY_DUE).toList();
         Page p = Page.of(items.size(), page);
-        StringBuilder sb = new StringBuilder("📋 " + who + "｜" + icon(paid) + " " + statusName(paid)
-                + "（共 " + items.size() + " 筆）\n").append(ROW_HEADER).append("\n");
-        for (Entry e : items.subList(p.from, p.to)) {
-            sb.append(row(e)).append("\n");
-            kb.add(List.of(btn(buttonLabel(e, false), "e:" + e.getId())));
-        }
-        sb.append("合計：").append(Amounts.format(sum(items))).append("\n");
-        sb.append("👇 點選項目可以修改或標記轉帳");
+        List<Entry> shown = items.subList(p.from, p.to);
+        for (Entry e : shown) kb.add(List.of(btn(buttonLabel(e), "e:" + e.getId())));
         addPager(kb, p, "l:" + ownerId + ":" + code(paid) + ":");
         kb.add(List.of(btn("👥 成員", "mem:0"), home()));
-        return Reply.withButtons(sb.toString(), kb);
+        return Reply.htmlWithButtons(cards("📋 <b>" + Reply.escape(who) + "</b>\n" + listHeader(paid, items), shown, false), kb);
     }
 
     public Reply entryDetail(long chatId, long entryId) {
@@ -294,11 +321,8 @@ public class Views {
                 btn((paid ? "▶ " : "") + PAID + " 已轉帳 (" + paidCount + ")", prefix + "p:0"));
     }
 
-    private String buttonLabel(Entry e, boolean withOwner) {
-        String label = "#" + e.getId() + "　"
-                + (withOwner ? ledger.memberLabel(e.getChatId(), e.getOwnerId()) + "　" : "")
-                + (e.getBillingMonth() != null ? formatMonth(e.getBillingMonth()) + " " : "")
-                + noteOf(e) + "　" + Amounts.format(e.getAmount()) + (overdue(e) ? " ⚠️" : "");
+    private String buttonLabel(Entry e) {
+        String label = (overdue(e) ? "⚠️ " : "") + "#" + e.getId() + "　" + noteOf(e) + "　" + Amounts.format(e.getAmount());
         return label.length() > 40 ? label.substring(0, 40) + "…" : label;
     }
 
