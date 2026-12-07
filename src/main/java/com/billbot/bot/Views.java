@@ -88,20 +88,20 @@ public class Views {
     /**
      * 清單中的一張卡片（Telegram HTML）：
      * <pre>
-     * 📌 #4 <b>中信信用卡費</b>（2026/11）
-     * 　<b>79,454</b> 元・期限 12/12
+     * 📌 <b>中信信用卡費</b>（2026/11）
+     * 　💰 <b>79,454</b> 元・📅 12/12
      * 　PSE Enoch・12/07 16:34
      * </pre>
      */
     String card(Entry e, boolean withOwner) {
         String mark = e.isPaid() ? PAID : overdue(e) ? "⚠️" : "📌";
         String month = e.getBillingMonth() == null ? "" : "（" + formatMonth(e.getBillingMonth()) + "）";
-        String due = e.getDueDate() == null ? "無期限"
-                : overdue(e) ? "<b>已逾期 " + shortDate(e.getDueDate()) + "</b>"
-                : "期限 " + shortDate(e.getDueDate());
+        String due = e.getDueDate() == null ? "📅 無期限"
+                : overdue(e) ? "<b>📅 " + shortDate(e.getDueDate()) + " 已逾期</b>"
+                : "📅 " + shortDate(e.getDueDate());
         String who = withOwner ? Reply.escape(ledger.memberLabel(e.getChatId(), e.getOwnerId())) + "・" : "變更 ";
-        return mark + " #" + e.getId() + " <b>" + Reply.escape(noteOf(e)) + "</b>" + month + "\n"
-                + "　<b>" + Amounts.format(e.getAmount()) + "</b> 元・" + due + "\n"
+        return mark + " <b>" + Reply.escape(noteOf(e)) + "</b>" + month + "\n"
+                + "　💰 <b>" + Amounts.format(e.getAmount()) + "</b> 元・" + due + "\n"
                 + "　" + who + timeFormat.format(e.getChangedAt());
     }
 
@@ -322,7 +322,7 @@ public class Views {
     }
 
     private String buttonLabel(Entry e) {
-        String label = (overdue(e) ? "⚠️ " : "") + "#" + e.getId() + "　" + noteOf(e) + "　" + Amounts.format(e.getAmount());
+        String label = (overdue(e) ? "⚠️ " : "") + noteOf(e) + "　" + Amounts.format(e.getAmount());
         return label.length() > 40 ? label.substring(0, 40) + "…" : label;
     }
 

@@ -150,14 +150,14 @@ class ButtonFlowTest {
         // 選單的未轉帳 / 已轉帳分開列
         Reply unpaidList = press(BOB, "st:u:0").edit();
         assertThat(unpaidList.text()).contains("❌ 未轉帳｜1 筆｜合計 <b>300</b>",
-                        "📌 #" + lunch + " <b>午餐</b>（" + BillBotFlowTest.THIS_MONTH + "）\n　<b>300</b> 元・無期限\n　Bob・")
+                        "📌 <b>午餐</b>（" + BillBotFlowTest.THIS_MONTH + "）\n　💰 <b>300</b> 元・📅 無期限\n　Bob・")
                 .doesNotContain("房租");
         assertThat(unpaidList.keyboard().get(0).get(0).text()).isEqualTo("▶ ❌ 未轉帳 (1)");
         assertThat(unpaidList.keyboard().get(0).get(1).text()).isEqualTo("✅ 已轉帳 (1)");
 
         Reply paidList = press(BOB, "st:p:0").edit();
         assertThat(paidList.text()).contains("✅ 已轉帳｜1 筆｜合計 <b>19,000</b>",
-                        "✅ #" + rent + " <b>房租</b>（" + BillBotFlowTest.THIS_MONTH + "）\n　<b>19,000</b> 元・無期限\n　Alice・")
+                        "✅ <b>房租</b>（" + BillBotFlowTest.THIS_MONTH + "）\n　💰 <b>19,000</b> 元・📅 無期限\n　Alice・")
                 .doesNotContain("午餐");
         assertThat(data(paidList)).contains("e:" + rent);
 

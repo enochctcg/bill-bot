@@ -234,8 +234,8 @@ class WizardFlowTest {
         Reply list = press(BOB, "st:u:0").edit();
         String t = list.text();
         // 依繳費期限排序，沒期限的最後
-        assertThat(t.indexOf("#" + sooner.getId() + " ")).isLessThan(t.indexOf("#" + later.getId() + " "));
-        assertThat(t.indexOf("#" + later.getId() + " ")).isLessThan(t.indexOf("#" + noDue.getId() + " "));
+        assertThat(t.indexOf("先到期")).isLessThan(t.indexOf("&lt;b&gt;晚"));
+        assertThat(t.indexOf("&lt;b&gt;晚")).isLessThan(t.indexOf("沒期限"));
         assertThat(list.keyboard().get(1).get(0).data()).isEqualTo("e:" + sooner.getId());
         // 使用者輸入的內容會被跳脫，不會被當成 HTML
         assertThat(t).contains("&lt;b&gt;晚&lt;/b&gt; &amp; 早").doesNotContain("<b><b>");
@@ -250,9 +250,9 @@ class WizardFlowTest {
         Entry notYet = ledger.add(GROUP, ALICE, new BigDecimal("200"), "水費", ALICE, today, today.plusDays(1));
 
         Reply list = press(BOB, "l:" + ALICE + ":u:0").edit();
-        assertThat(list.text()).contains("⚠️ #" + late.getId() + " <b>電費</b>", "<b>100</b> 元・<b>已逾期 " + shortDate(today.minusDays(1)) + "</b>");
-        assertThat(list.text()).contains("📌 #" + notYet.getId() + " <b>水費</b>", "<b>200</b> 元・期限 " + shortDate(today.plusDays(1)));
-        assertThat(list.keyboard().get(1).get(0).text()).startsWith("⚠️ #" + late.getId());
+        assertThat(list.text()).contains("⚠️ <b>電費</b>", "<b>100</b> 元・<b>📅 " + shortDate(today.minusDays(1)) + " 已逾期</b>");
+        assertThat(list.text()).contains("📌 <b>水費</b>", "<b>200</b> 元・📅 " + shortDate(today.plusDays(1)));
+        assertThat(list.keyboard().get(1).get(0).text()).startsWith("⚠️ 電費");
         assertThat(press(BOB, "e:" + late.getId()).edit().text()).contains("逾期");
 
         // 已轉帳就不算逾期
