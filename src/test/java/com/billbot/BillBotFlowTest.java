@@ -78,7 +78,7 @@ class BillBotFlowTest {
         // B 用 @username 查 A 的項目
         String list = say(GROUP, BOB, "/list @Alice");
         assertThat(list).contains("📋 <b>Alice</b>", "❌ 未轉帳｜2 筆｜合計 <b>1,250</b>",
-                "📌 <b>午餐</b>（" + THIS_MONTH + "）\n　💰 <b>1,000</b> 元・📅 無期限\n　變更 ",
+                "📌 <b>午餐</b>（" + THIS_MONTH + "）\n　💰 <b>1,000</b> 元・📅 無期限",
                 "<b>-</b>（" + THIS_MONTH + "）\n　💰 <b>250</b> 元・📅 無期限");
 
         // B 也可以回覆 A 的訊息來查

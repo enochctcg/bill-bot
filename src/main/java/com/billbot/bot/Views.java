@@ -90,19 +90,16 @@ public class Views {
      * <pre>
      * 📌 <b>中信信用卡費</b>（2026/11）
      * 　💰 <b>79,454</b> 元・📅 12/12
-     * 　PSE Enoch・12/07 16:34
      * </pre>
      */
-    String card(Entry e, boolean withOwner) {
+    String card(Entry e) {
         String mark = e.isPaid() ? PAID : overdue(e) ? "⚠️" : "📌";
         String month = e.getBillingMonth() == null ? "" : "（" + formatMonth(e.getBillingMonth()) + "）";
         String due = e.getDueDate() == null ? "📅 無期限"
                 : overdue(e) ? "<b>📅 " + shortDate(e.getDueDate()) + " 已逾期</b>"
                 : "📅 " + shortDate(e.getDueDate());
-        String who = withOwner ? Reply.escape(ledger.memberLabel(e.getChatId(), e.getOwnerId())) + "・" : "變更 ";
         return mark + " <b>" + Reply.escape(noteOf(e)) + "</b>" + month + "\n"
-                + "　💰 <b>" + Amounts.format(e.getAmount()) + "</b> 元・" + due + "\n"
-                + "　" + who + timeFormat.format(e.getChangedAt());
+                + "　💰 <b>" + Amounts.format(e.getAmount()) + "</b> 元・" + due;
     }
 
     /** 今年的日期只顯示月/日，其他年份顯示完整日期。 */
@@ -118,9 +115,9 @@ public class Views {
     }
 
     /** 卡片清單內文（含標題、分頁內的卡片、提示）。 */
-    private String cards(String title, List<Entry> page, boolean withOwner) {
+    private String cards(String title, List<Entry> page) {
         StringBuilder sb = new StringBuilder(title).append("\n");
-        for (Entry e : page) sb.append("\n").append(card(e, withOwner)).append("\n");
+        for (Entry e : page) sb.append("\n").append(card(e)).append("\n");
         return sb.append("\n👇 點選項目可以修改或標記轉帳").toString();
     }
 
@@ -173,7 +170,7 @@ public class Views {
         for (Entry e : shown) kb.add(List.of(btn(buttonLabel(e), "e:" + e.getId())));
         addPager(kb, p, "st:" + code(paid) + ":");
         kb.add(List.of(btn("👥 查成員項目", "mem:0"), home()));
-        return Reply.htmlWithButtons(cards(listHeader(paid, items), shown, true), kb);
+        return Reply.htmlWithButtons(cards(listHeader(paid, items), shown), kb);
     }
 
     public Reply members(long chatId, int page) {
@@ -211,7 +208,7 @@ public class Views {
         for (Entry e : shown) kb.add(List.of(btn(buttonLabel(e), "e:" + e.getId())));
         addPager(kb, p, "l:" + ownerId + ":" + code(paid) + ":");
         kb.add(List.of(btn("👥 成員", "mem:0"), home()));
-        return Reply.htmlWithButtons(cards("📋 <b>" + Reply.escape(who) + "</b>\n" + listHeader(paid, items), shown, false), kb);
+        return Reply.htmlWithButtons(cards("📋 <b>" + Reply.escape(who) + "</b>\n" + listHeader(paid, items), shown), kb);
     }
 
     public Reply entryDetail(long chatId, long entryId) {
