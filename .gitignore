@@ -4,3 +4,4 @@ data/
 *.iml
 .env
 dump/
+.DS_Store
