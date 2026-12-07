@@ -1,0 +1,27 @@
+spring:
+  application:
+    name: bill-bot
+  config:
+    # 讀取專案根目錄的 .env（帳密、token 放這裡，不進版控）
+    import: optional:file:.env[.properties]
+  main:
+    web-application-type: none
+  datasource:
+    # 共用本機 docker 的 MySQL（port 3307），使用獨立 schema bill_bot
+    url: ${DB_URL:jdbc:mysql://localhost:3307/bill_bot?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Taipei}
+    username: ${DB_USERNAME:billbot}
+    password: ${DB_PASSWORD:}
+  flyway:
+    # 資料表一律由 src/main/resources/db/migration 的 SQL 建立/修改
+    enabled: true
+  jpa:
+    hibernate:
+      # 只檢查 Entity 與資料表是否一致，不會自動改表
+      ddl-auto: validate
+    open-in-view: false
+
+telegram:
+  bot:
+    # 從 BotFather 取得，寫在 .env 的 TELEGRAM_BOT_TOKEN
+    token: ${TELEGRAM_BOT_TOKEN:}
+    poll-timeout-seconds: 30

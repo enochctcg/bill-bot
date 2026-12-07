@@ -1,0 +1,109 @@
+package com.billbot.bot;
+
+import com.billbot.service.Adjustment;
+import com.billbot.service.Amounts;
+import com.billbot.service.BotException;
+import com.billbot.service.LedgerService;
+import org.springframework.stereotype.Component;
+
+/**
+ * 處理按鈕。callback data 格式（Telegram 限制 64 bytes）：
+ *
+ * <pre>
+ * menu                   主選單
+ * me                     按的人自己的未轉帳項目
+ * sum                    群組合計
+ * st:{u|p}:{page}        群組所有未轉帳(u) / 已轉帳(p) 項目
+ * mem:{page}             成員清單
+ * l:{owner}:{u|p}:{page} 某人的未轉帳 / 已轉帳項目（舊格式 l:{owner}:{page} 視為未轉帳）
+ * pay:{id}:{1|0}         標記已轉帳 / 改回未轉帳
+ * e:{id}            項目詳情
+ * a:{id}:{+/-n}     快速增減
+ * h:{id}            修改紀錄
+ * d:{id}            刪除確認；dc:{id} 確定刪除
+ * ask:add                開始「記一筆」引導流程（見 {@link AddWizard}）
+ * w:{draftId}:...        「記一筆」引導流程的按鈕
+ * ask:adj:{id} | ask:set:{id}   送出需要打字回覆的提示
+ * noop              不做事（頁碼按鈕）
+ * </pre>
+ */
+@Component
+public class CallbackHandler {
+
+    private final LedgerService ledger;
+    private final Views views;
+    private final AddWizard wizard;
+
+    public CallbackHandler(LedgerService ledger, Views views, AddWizard wizard) {
+        this.ledger = ledger;
+        this.views = views;
+        this.wizard = wizard;
+    }
+
+    public CallbackResult handle(CallbackEvent ev) {
+        ledger.touchMember(ev.chatId(), ev.fromId(), ev.fromUsername(), ev.fromName());
+        String[] p = ev.data() == null ? new String[]{""} : ev.data().split(":");
+        long chat = ev.chatId();
+        try {
+            return switch (p[0]) {
+                case "menu" -> CallbackResult.edit(views.menu());
+                case "w" -> wizard.handle(ev);
+                case "me" -> CallbackResult.edit(views.ownerList(chat, ev.fromId(), false, 0));
+                case "st" -> CallbackResult.edit(views.statusList(chat, paid(p, 1), (int) num(p, 2)));
+                case "sum" -> CallbackResult.edit(views.summary(chat));
+                case "mem" -> CallbackResult.edit(views.members(chat, (int) num(p, 1)));
+                case "l" -> p.length == 3
+                        ? CallbackResult.edit(views.ownerList(chat, num(p, 1), false, (int) num(p, 2)))
+                        : CallbackResult.edit(views.ownerList(chat, num(p, 1), paid(p, 2), (int) num(p, 3)));
+                case "pay" -> pay(ev, num(p, 1), num(p, 2) == 1);
+                case "e" -> CallbackResult.edit(views.entryDetail(chat, num(p, 1)));
+                case "h" -> CallbackResult.edit(views.history(chat, num(p, 1)));
+                case "d" -> CallbackResult.edit(views.deleteConfirm(chat, num(p, 1)));
+                case "dc" -> CallbackResult.edit("已刪除", views.deleted(ledger.delete(chat, num(p, 1), ev.fromId())));
+                case "a" -> adjust(ev, num(p, 1), p.length > 2 ? p[2] : "");
+                case "ask" -> ask(ev, p);
+                case "noop" -> new CallbackResult(null, false, null, null);
+                default -> CallbackResult.error("這個按鈕已失效，請重新開啟 /menu");
+            };
+        } catch (BotException e) {
+            return CallbackResult.error(e.getMessage());
+        }
+    }
+
+    private CallbackResult adjust(CallbackEvent ev, long id, String expr) {
+        LedgerService.AdjustResult r = ledger.adjust(ev.chatId(), id, Adjustment.parse(expr), ev.fromId());
+        String toast = expr + " ✓　" + Amounts.format(r.before()) + " → " + Amounts.format(r.after());
+        return CallbackResult.edit(toast, views.entryDetail(r.entry()));
+    }
+
+    private CallbackResult pay(CallbackEvent ev, long id, boolean paid) {
+        var e = ledger.setPaid(ev.chatId(), id, paid, ev.fromId());
+        return CallbackResult.edit(paid ? "已標記為已轉帳 ✅" : "已改回未轉帳 ❌", views.entryDetail(e));
+    }
+
+    private CallbackResult ask(CallbackEvent ev, String[] p) {
+        String mention = ev.fromUsername() != null ? "@" + ev.fromUsername() : null;
+        String what = p.length > 1 ? p[1] : "";
+        return switch (what) {
+            case "add" -> CallbackResult.send(wizard.start(ev.chatId(), ev.fromId()));
+            case "adj" -> CallbackResult.send(views.adjustPrompt(ev.chatId(), num(p, 2), mention));
+            case "set" -> CallbackResult.send(views.setPrompt(ev.chatId(), num(p, 2), mention));
+            default -> CallbackResult.error("這個按鈕已失效，請重新開啟 /menu");
+        };
+    }
+
+    private static boolean paid(String[] p, int i) {
+        if (p.length <= i || !(p[i].equals("p") || p[i].equals("u"))) {
+            throw new BotException("這個按鈕已失效，請重新開啟 /menu");
+        }
+        return p[i].equals("p");
+    }
+
+    private static long num(String[] p, int i) {
+        try {
+            return Long.parseLong(p[i]);
+        } catch (RuntimeException e) {
+            throw new BotException("這個按鈕已失效，請重新開啟 /menu");
+        }
+    }
+}
