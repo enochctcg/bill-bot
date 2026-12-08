@@ -49,11 +49,30 @@ class BankFlowTest {
 
     @Test
     void setUpCardAndRecordInstallmentsAndCharges() {
-        Reply prompt = press(ALICE, "ask:card").send();
-        assertThat(prompt.text()).startsWith("💳 新增銀行卡").contains("名稱 結帳日 繳費期限");
+        // ① 選銀行 → ② 結帳日 → ③ 繳費期限，全部用按鈕
+        assertThat(data(press(ALICE, "bk").edit())).contains("ba");
+        Reply banks = press(ALICE, "ba").edit();
+        assertThat(banks.text()).contains("① 請選擇銀行");
+        assertThat(banks.keyboard().get(0).get(0).text()).isEqualTo("中信");
+        assertThat(data(banks)).contains("bb:" + ALICE + ":i0", "ask:card");
 
-        Reply added = reply(ALICE, "中信 3 18", prompt.text());
+        Reply sd = press(ALICE, "bb:" + ALICE + ":i0").edit();
+        assertThat(sd.text()).contains("新增銀行卡：中信", "② 請選擇結帳日");
+        assertThat(data(sd)).contains("bsd:" + ALICE + ":i0:1", "bsd:" + ALICE + ":i0:31");
+
+        Reply due = press(ALICE, "bsd:" + ALICE + ":i0:3").edit();
+        assertThat(due.text()).contains("✔ 結帳日：每月 3 號", "③ 請選擇繳費期限");
+        assertThat(due.keyboard().get(0).get(2).text()).isEqualTo("·"); // 結帳日當天不能選
+        assertThat(data(due)).contains("bdd:" + ALICE + ":i0:3:18", "bb:" + ALICE + ":i0");
+
+        // 別人不能接手
+        assertThat(press(BOB, "bdd:" + ALICE + ":i0:3:18").alert()).isTrue();
+
+        CallbackResult created = press(ALICE, "bdd:" + ALICE + ":i0:3:18");
+        Reply added = created.edit();
         assertThat(added.text()).contains("✅ 已新增銀行卡「中信」", "💳 中信｜", "這期還沒有分期或新增消費");
+        // 已經有的銀行不再出現在選項裡
+        assertThat(press(ALICE, "ba").edit().keyboard().get(0).get(0).text()).isEqualTo("國泰世華");
         BankCard card = cards.findAll().get(0);
         YearMonth open = card.openMonth(LocalDate.now(ZoneId.of("Asia/Taipei")));
         String ym = YYYYMM.format(open);
@@ -141,18 +160,32 @@ class BankFlowTest {
         assertThat(reply(BOB, "100 午餐", bobPrompt.text()).text()).contains("只有本人可以修改");
         assertThat(press(BOB, "bdx:" + card.getId()).alert()).isTrue();
 
+        // 自行輸入銀行名稱 → 用按鈕選日期
         Reply cardPrompt = press(ALICE, "ask:card").send();
-        assertThat(reply(ALICE, "國泰 3", cardPrompt.text()).text()).contains("請輸入：名稱 結帳日 繳費期限");
+        assertThat(cardPrompt.text()).startsWith("💳 新增銀行卡").contains("銀行名稱");
+        Reply custom = reply(ALICE, "渣打", cardPrompt.text());
+        assertThat(custom.text()).contains("新增銀行卡：渣打", "② 請選擇結帳日");
+        assertThat(data(custom)).contains("bsd:" + ALICE + ":c渣打:5");
+        assertThat(press(ALICE, "bsd:" + ALICE + ":c渣打:5").edit().text()).contains("✔ 結帳日：每月 5 號");
+        assertThat(press(ALICE, "bdd:" + ALICE + ":c渣打:5:20").edit().text()).contains("✅ 已新增銀行卡「渣打」");
+        assertThat(reply(ALICE, "中信", cardPrompt.text()).text()).contains("已經有一張叫「中信」");
+        assertThat(reply(ALICE, "一二三四五六七八九十一", cardPrompt.text()).text()).contains("10 個字以內");
+        // 也可以一次打完
         assertThat(reply(ALICE, "國泰 32 10", cardPrompt.text()).text()).contains("1 ~ 31");
-        assertThat(reply(ALICE, "中信 5 20", cardPrompt.text()).text()).contains("已經有一張叫「中信」");
+        assertThat(reply(ALICE, "國泰 3 10", cardPrompt.text()).text()).contains("✅ 已新增銀行卡「國泰」");
 
         Reply instPrompt = press(ALICE, "ask:inst:" + card.getId() + ":" + ym).send();
         assertThat(reply(ALICE, "iPhone 2000 12 13", instPrompt.text()).text()).contains("目前期數要在 1 ~ 12");
 
-        // 修改日期
-        Reply days = press(ALICE, "ask:cday:" + card.getId()).send();
-        assertThat(reply(ALICE, "25 10", days.text()).text()).contains("每月 25 號結帳、10 號前繳費");
-        assertThat(press(ALICE, "bk").edit().text()).contains("每月 25 號結帳・次月 10 號前繳費");
+        // 修改日期（按鈕）
+        Reply sd = press(ALICE, "bcd:" + card.getId()).edit();
+        assertThat(sd.text()).contains("⚙️ 修改日期：中信", "目前每月 3 號結帳・18 號前繳費");
+        assertThat(sd.keyboard().get(0).get(2).text()).isEqualTo("▶3");
+        assertThat(press(ALICE, "bce:" + card.getId() + ":25").edit().text()).contains("✔ 結帳日：每月 25 號");
+        assertThat(press(BOB, "bcf:" + card.getId() + ":25:10").alert()).isTrue();
+        assertThat(press(ALICE, "bcf:" + card.getId() + ":25:10").edit().text())
+                .contains("✅ 已改為每月 25 號結帳・次月 10 號前繳費");
+        assertThat(press(ALICE, "bk").edit().text()).contains("• 中信｜每月 25 號結帳・次月 10 號前繳費");
     }
 
     @Test
@@ -172,7 +205,7 @@ class BankFlowTest {
         assertThat(data(say(ALICE, "/menu"))).contains("bk");
         Reply r = say(ALICE, "/card");
         assertThat(r.text()).contains("💳 Alice 的銀行卡", "還沒有設定銀行卡");
-        assertThat(data(r)).contains("ask:card");
+        assertThat(data(r)).contains("ba");
     }
 
     // ---- 小工具 ----

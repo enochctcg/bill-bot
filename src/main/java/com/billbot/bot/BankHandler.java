@@ -34,9 +34,13 @@ import static com.billbot.bot.Views.home;
  * bg:{cardId}:{yyyyMM}     產生 / 更新該期帳單
  * bi:{itemId}:{yyyyMM}     刪除分期 / 消費的確認；bix:... 確定刪除
  * bd:{cardId}              刪除銀行卡的確認；bdx:{cardId} 確定刪除
- * ask:card                 新增銀行卡（打字回覆）
+ * ba                       新增銀行卡：選銀行
+ * bb:{owner}:{key}         選結帳日（key = i{預設銀行序號} 或 c{自行輸入的名稱}）
+ * bsd:{owner}:{key}:{結帳日}          選繳費期限
+ * bdd:{owner}:{key}:{結帳日}:{期限}    建立銀行卡
+ * bcd:{cardId}             修改日期：選結帳日；bce:{cardId}:{結帳日} 選繳費期限；bcf:{cardId}:{結帳日}:{期限} 儲存
+ * ask:card                 新增銀行卡：自行輸入銀行名稱（打字回覆）
  * ask:inst:{cardId}:{yyyyMM} / ask:chg:{cardId}:{yyyyMM}   新增分期 / 新增消費（打字回覆）
- * ask:cday:{cardId}        修改結帳日 / 繳費期限（打字回覆）
  * </pre>
  */
 @Component
@@ -45,8 +49,14 @@ public class BankHandler {
     static final String CARD_PROMPT = "💳 新增銀行卡";
     private static final Pattern INST_PROMPT = Pattern.compile("^💳 #(\\d+) (\\d{4})/(\\d{2}) 新增分期");
     private static final Pattern CHARGE_PROMPT = Pattern.compile("^💳 #(\\d+) (\\d{4})/(\\d{2}) 新增消費");
-    private static final Pattern DAYS_PROMPT = Pattern.compile("^💳 #(\\d+) 修改日期");
     private static final Pattern INTEGER = Pattern.compile("\\d{1,3}");
+
+    /** 新增銀行卡時的預設銀行按鈕。 */
+    static final List<String> BANKS = List.of(
+            "中信", "國泰世華", "台新", "玉山", "富邦", "永豐",
+            "聯邦", "星展", "第一", "兆豐", "華南", "合庫");
+    /** 自行輸入的名稱會放進按鈕資料，限制長度以符合 Telegram 64 bytes 上限。 */
+    static final int MAX_CUSTOM_NAME = 10;
 
     private static final DateTimeFormatter YYYYMM = DateTimeFormatter.ofPattern("yyyyMM");
     private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("yyyy/MM");
@@ -94,6 +104,41 @@ public class BankHandler {
                 yield CallbackResult.edit("已刪除", Reply.withButtons("🗑 已刪除銀行卡「" + c.getName() + "」",
                         List.of(List.of(btn("💳 我的銀行卡", "bk"), home()))));
             }
+            case "ba" -> CallbackResult.edit(bankPicker(chat, ev.fromId()));
+            case "bb" -> {
+                long owner = flowOwner(ev, p);
+                String key = key(p, 2);
+                nameOf(key); // 檢查格式
+                yield CallbackResult.edit(statementDayPicker(owner, key));
+            }
+            case "bsd" -> {
+                long owner = flowOwner(ev, p);
+                yield CallbackResult.edit(dueDayPicker(owner, key(p, 2), day(p, 3)));
+            }
+            case "bdd" -> {
+                long owner = flowOwner(ev, p);
+                BankCard c = bank.addCard(chat, owner, nameOf(key(p, 2)), day(p, 3), day(p, 4));
+                yield CallbackResult.edit("已新增", statement(c, openMonth(c), "✅ 已新增銀行卡「" + c.getName() + "」"));
+            }
+            case "bcd" -> {
+                BankCard c = bank.card(chat, num(p, 1));
+                yield CallbackResult.edit(Reply.withButtons(editHeader(c) + "① 請選擇新的結帳日（每月幾號）",
+                        dayGrid("bce:" + c.getId() + ":", 0, c.getStatementDay(),
+                                List.of(btn("✖️ 取消", "bc:" + c.getId())))));
+            }
+            case "bce" -> {
+                BankCard c = bank.card(chat, num(p, 1));
+                int sd = day(p, 2);
+                yield CallbackResult.edit(Reply.withButtons(editHeader(c) + "✔ 結帳日：每月 " + sd + " 號\n"
+                                + "② 請選擇新的繳費期限（每月幾號）\n比結帳日早的日期，會算在結帳的下個月",
+                        dayGrid("bcf:" + c.getId() + ":" + sd + ":", sd, c.getDueDay(),
+                                List.of(btn("⬅️ 上一步", "bcd:" + c.getId()), btn("✖️ 取消", "bc:" + c.getId())))));
+            }
+            case "bcf" -> {
+                BankCard c = bank.setDays(chat, num(p, 1), ev.fromId(), day(p, 2), day(p, 3));
+                yield CallbackResult.edit("已儲存", statement(c, openMonth(c), "✅ 已改為" + daysText(c)
+                        + "（已產生的帳單期限不會變）"));
+            }
             default -> CallbackResult.error("這個按鈕已失效，請重新開啟 /menu");
         };
     }
@@ -104,8 +149,7 @@ public class BankHandler {
         boolean selective = mention != null;
         return switch (p[1]) {
             case "card" -> Reply.prompt(CARD_PROMPT + "\n" + who
-                    + "請「回覆這則訊息」輸入：名稱 結帳日 繳費期限\n"
-                    + "例：中信 3 18（每月 3 號結帳、18 號前繳費；期限比結帳日早就算下個月）", "中信 3 18", selective);
+                    + "請「回覆這則訊息」輸入銀行名稱（" + MAX_CUSTOM_NAME + " 字以內），例：渣打", "渣打", selective);
             case "inst" -> {
                 BankCard c = bank.card(ev.chatId(), num(p, 2));
                 String m = MONTH.format(month(p, 3));
@@ -120,12 +164,6 @@ public class BankHandler {
                         + c.getName() + " " + m + " 帳單：請「回覆這則訊息」輸入：金額 項目\n"
                         + "例：3500 全聯", "3500 全聯", selective);
             }
-            case "cday" -> {
-                BankCard c = bank.card(ev.chatId(), num(p, 2));
-                yield Reply.prompt("💳 #" + c.getId() + " 修改日期\n" + who
-                        + c.getName() + " 目前每月 " + c.getStatementDay() + " 號結帳、" + c.getDueDay() + " 號前繳費\n"
-                        + "請「回覆這則訊息」輸入：結帳日 繳費期限，例：3 18", "3 18", selective);
-            }
             default -> throw new BotException("這個按鈕已失效，請重新開啟 /menu");
         };
     }
@@ -139,10 +177,18 @@ public class BankHandler {
         long user = msg.fromId();
 
         if (promptText.startsWith(CARD_PROMPT)) {
-            String[] t = tokens(input, 3, "名稱 結帳日 繳費期限，例：中信 3 18");
-            BankCard c = bank.addCard(chat, user, join(t, 0, t.length - 2),
-                    integer(t[t.length - 2], "結帳日"), integer(t[t.length - 1], "繳費期限"));
-            return Optional.of(statement(c, openMonth(c), "✅ 已新增銀行卡「" + c.getName() + "」"));
+            // 也接受一次打完：名稱 結帳日 繳費期限
+            String[] t = input.split("\\s+");
+            if (t.length >= 3 && INTEGER.matcher(t[t.length - 1]).matches() && INTEGER.matcher(t[t.length - 2]).matches()) {
+                BankCard c = bank.addCard(chat, user, join(t, 0, t.length - 2),
+                        integer(t[t.length - 2], "結帳日"), integer(t[t.length - 1], "繳費期限"));
+                return Optional.of(statement(c, openMonth(c), "✅ 已新增銀行卡「" + c.getName() + "」"));
+            }
+            String name = input.replace(":", "").trim();
+            if (name.isEmpty()) throw new BotException("請輸入銀行名稱，例：渣打");
+            if (name.length() > MAX_CUSTOM_NAME) throw new BotException("銀行名稱請在 " + MAX_CUSTOM_NAME + " 個字以內");
+            checkNotOwned(chat, user, name);
+            return Optional.of(statementDayPicker(user, "c" + name));
         }
         Matcher m = INST_PROMPT.matcher(promptText);
         if (m.find()) {
@@ -162,14 +208,6 @@ public class BankHandler {
                     parts.length > 1 ? parts[1] : null, Amounts.parsePositive(parts[0]), month);
             BankCard c = bank.card(chat, item.getCardId());
             return Optional.of(statement(c, month, "✅ 已新增消費：" + itemLabel(item, month)));
-        }
-        m = DAYS_PROMPT.matcher(promptText);
-        if (m.find()) {
-            String[] t = tokens(input, 2, "結帳日 繳費期限，例：3 18");
-            BankCard c = bank.setDays(chat, Long.parseLong(m.group(1)), user,
-                    integer(t[0], "結帳日"), integer(t[1], "繳費期限"));
-            return Optional.of(statement(c, openMonth(c), "✅ 已改為每月 " + c.getStatementDay() + " 號結帳、"
-                    + c.getDueDay() + " 號前繳費（已產生的帳單期限不會變）"));
         }
         return Optional.empty();
     }
@@ -192,7 +230,7 @@ public class BankHandler {
             kb.add(List.of(btn("💳 " + c.getName() + "　" + MONTH.format(open) + " 帳單 " + Amounts.format(s.total()),
                     "bc:" + c.getId())));
         }
-        kb.add(List.of(btn("➕ 新增銀行卡", "ask:card")));
+        kb.add(List.of(btn("➕ 新增銀行卡", "ba")));
         kb.add(List.of(home()));
         return Reply.withButtons(sb.toString(), kb);
     }
@@ -237,9 +275,107 @@ public class BankHandler {
             billRow.add(btn("🧾 產生帳單", "bg:" + c.getId() + ":" + ym));
         }
         if (!billRow.isEmpty()) kb.add(billRow);
-        kb.add(List.of(btn("⚙️ 修改日期", "ask:cday:" + c.getId()), btn("🗑 刪除此卡", "bd:" + c.getId())));
+        kb.add(List.of(btn("⚙️ 修改日期", "bcd:" + c.getId()), btn("🗑 刪除此卡", "bd:" + c.getId())));
         kb.add(List.of(btn("⬅️ 我的銀行卡", "bk"), home()));
         return Reply.withButtons(sb.toString().trim(), kb);
+    }
+
+    // ---- 新增銀行卡（按鈕流程） ----
+
+    /** ① 選銀行：預設銀行按鈕（已經有的不顯示）+ 自行輸入。 */
+    Reply bankPicker(long chatId, long ownerId) {
+        List<String> owned = bank.cardsOf(chatId, ownerId).stream().map(BankCard::getName).toList();
+        List<List<Button>> kb = new ArrayList<>();
+        List<Button> row = new ArrayList<>();
+        for (int i = 0; i < BANKS.size(); i++) {
+            if (owned.contains(BANKS.get(i))) continue;
+            row.add(btn(BANKS.get(i), "bb:" + ownerId + ":i" + i));
+            if (row.size() == 3) {
+                kb.add(row);
+                row = new ArrayList<>();
+            }
+        }
+        if (!row.isEmpty()) kb.add(row);
+        kb.add(List.of(btn("✏️ 自行輸入", "ask:card")));
+        kb.add(List.of(btn("✖️ 取消", "bk")));
+        return Reply.withButtons("💳 新增銀行卡（" + ledger.memberLabel(chatId, ownerId) + "）\n① 請選擇銀行：", kb);
+    }
+
+    /** ② 選結帳日。 */
+    private Reply statementDayPicker(long ownerId, String key) {
+        return Reply.withButtons("💳 新增銀行卡：" + nameOf(key) + "\n② 請選擇結帳日（每月幾號）",
+                dayGrid("bsd:" + ownerId + ":" + key + ":", 0, 0,
+                        List.of(btn("⬅️ 上一步", "ba"), btn("✖️ 取消", "bk"))));
+    }
+
+    /** ③ 選繳費期限。 */
+    private Reply dueDayPicker(long ownerId, String key, int statementDay) {
+        return Reply.withButtons("💳 新增銀行卡：" + nameOf(key) + "\n"
+                        + "✔ 結帳日：每月 " + statementDay + " 號\n"
+                        + "③ 請選擇繳費期限（每月幾號）\n比結帳日早的日期，會算在結帳的下個月",
+                dayGrid("bdd:" + ownerId + ":" + key + ":" + statementDay + ":", statementDay, 0,
+                        List.of(btn("⬅️ 上一步", "bb:" + ownerId + ":" + key), btn("✖️ 取消", "bk"))));
+    }
+
+    /**
+     * 1~31 號的按鈕，每列 7 個。disabled 那天（結帳日）不能選，selected 那天前面加 ▶。
+     */
+    private static List<List<Button>> dayGrid(String prefix, int disabled, int selected, List<Button> footer) {
+        List<List<Button>> kb = new ArrayList<>();
+        List<Button> row = new ArrayList<>();
+        for (int d = 1; d <= 31; d++) {
+            if (d == disabled) row.add(btn("·", "noop"));
+            else row.add(btn(d == selected ? "▶" + d : String.valueOf(d), prefix + d));
+            if (row.size() == 7) {
+                kb.add(row);
+                row = new ArrayList<>();
+            }
+        }
+        if (!row.isEmpty()) kb.add(row);
+        kb.add(footer);
+        return kb;
+    }
+
+    private static String editHeader(BankCard c) {
+        return "⚙️ 修改日期：" + c.getName() + "\n目前" + daysText(c) + "\n";
+    }
+
+    /** 按鈕流程只能由發起的人操作。 */
+    private long flowOwner(CallbackEvent ev, String[] p) {
+        long owner = num(p, 1);
+        if (owner != ev.fromId()) {
+            throw new BotException("這是 " + ledger.memberLabel(ev.chatId(), owner) + " 的設定流程，要新增請自己按 ➕ 新增銀行卡");
+        }
+        return owner;
+    }
+
+    private void checkNotOwned(long chatId, long ownerId, String name) {
+        if (bank.cardsOf(chatId, ownerId).stream().anyMatch(c -> c.getName().equals(name))) {
+            throw new BotException("你已經有一張叫「" + name + "」的銀行卡了");
+        }
+    }
+
+    private static String nameOf(String key) {
+        if (key.startsWith("i")) {
+            try {
+                return BANKS.get(Integer.parseInt(key.substring(1)));
+            } catch (RuntimeException e) {
+                throw new BotException("這個按鈕已失效，請重新開啟 /menu");
+            }
+        }
+        if (key.startsWith("c") && key.length() > 1) return key.substring(1);
+        throw new BotException("這個按鈕已失效，請重新開啟 /menu");
+    }
+
+    private static String key(String[] p, int i) {
+        if (p.length <= i) throw new BotException("這個按鈕已失效，請重新開啟 /menu");
+        return p[i];
+    }
+
+    private static int day(String[] p, int i) {
+        long d = num(p, i);
+        if (d < 1 || d > 31) throw new BotException("這個按鈕已失效，請重新開啟 /menu");
+        return (int) d;
     }
 
     private Reply itemConfirm(long chatId, long itemId, YearMonth month) {
