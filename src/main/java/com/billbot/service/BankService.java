@@ -1,0 +1,230 @@
+package com.billbot.service;
+
+import com.billbot.domain.*;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * 銀行卡帳單：每人設定自己的銀行卡（結帳日、繳費期限），記錄分期與每期新增消費。
+ *
+ * <p>某期結帳後，該期的「分期 + 新增消費」會合成一筆項目（例：中信卡費）放進未轉帳清單，
+ * 期限依該卡的繳費期限。之後若再修改該期的分期 / 消費，未轉帳的帳單金額會跟著更新。
+ */
+@Service
+@Transactional
+public class BankService {
+
+    public static final int MAX_PERIODS = 120;
+    private static final int MAX_NAME = 50;
+    private static final int MAX_NOTE = 200;
+
+    /** 某期帳單的內容。 */
+    public record Statement(BankCard card, YearMonth month, List<CardItem> installments, List<CardItem> charges,
+                            BigDecimal total, Optional<Entry> bill, boolean closed) {
+        public boolean isEmpty() {
+            return installments.isEmpty() && charges.isEmpty();
+        }
+    }
+
+    /** 產生 / 更新帳單的結果；entry 為 null 表示這期沒有任何項目。 */
+    public record BillResult(Entry entry, boolean created, BigDecimal before) {
+    }
+
+    private final BankCardRepository cards;
+    private final CardItemRepository items;
+    private final EntryRepository entries;
+    private final LedgerService ledger;
+    private final Clock clock;
+
+    public BankService(BankCardRepository cards, CardItemRepository items, EntryRepository entries,
+                       LedgerService ledger, Clock clock) {
+        this.cards = cards;
+        this.items = items;
+        this.entries = entries;
+        this.ledger = ledger;
+        this.clock = clock;
+    }
+
+    public LocalDate today() {
+        return LocalDate.now(clock);
+    }
+
+    // ---- 銀行卡 ----
+
+    @Transactional(readOnly = true)
+    public List<BankCard> cardsOf(long chatId, long ownerId) {
+        return cards.findByChatIdAndOwnerIdAndDeletedFalseOrderByIdAsc(chatId, ownerId);
+    }
+
+    @Transactional(readOnly = true)
+    public BankCard card(long chatId, long cardId) {
+        return cards.findByIdAndChatIdAndDeletedFalse(cardId, chatId)
+                .orElseThrow(() -> new BotException("找不到這張銀行卡（可能已刪除）"));
+    }
+
+    public BankCard addCard(long chatId, long ownerId, String name, int statementDay, int dueDay) {
+        String n = name == null ? "" : name.trim();
+        if (n.isEmpty()) throw new BotException("請輸入銀行卡名稱，例：中信");
+        if (n.length() > MAX_NAME) n = n.substring(0, MAX_NAME);
+        checkDays(statementDay, dueDay);
+        String finalName = n;
+        if (cardsOf(chatId, ownerId).stream().anyMatch(c -> c.getName().equals(finalName))) {
+            throw new BotException("你已經有一張叫「" + finalName + "」的銀行卡了");
+        }
+        return cards.save(new BankCard(chatId, ownerId, n, statementDay, dueDay));
+    }
+
+    public BankCard setDays(long chatId, long cardId, long actorId, int statementDay, int dueDay) {
+        BankCard c = owned(chatId, cardId, actorId);
+        checkDays(statementDay, dueDay);
+        c.setDays(statementDay, dueDay);
+        return c;
+    }
+
+    public BankCard deleteCard(long chatId, long cardId, long actorId) {
+        BankCard c = owned(chatId, cardId, actorId);
+        c.markDeleted();
+        return c;
+    }
+
+    // ---- 分期 / 新增消費 ----
+
+    /** 新增分期：month 這期帳單是第 currentPeriod 期。 */
+    public CardItem addInstallment(long chatId, long cardId, long actorId, String note, BigDecimal perPeriod,
+                                   int totalPeriods, int currentPeriod, YearMonth month) {
+        BankCard c = owned(chatId, cardId, actorId);
+        if (totalPeriods < 2 || totalPeriods > MAX_PERIODS) {
+            throw new BotException("總期數要在 2 ~ " + MAX_PERIODS + " 之間");
+        }
+        if (currentPeriod < 1 || currentPeriod > totalPeriods) {
+            throw new BotException("目前期數要在 1 ~ " + totalPeriods + " 之間");
+        }
+        CardItem item = items.save(CardItem.installment(c.getId(), cleanNote(note), perPeriod, totalPeriods,
+                currentPeriod, month, actorId));
+        // 已結帳的月份若已有帳單，跟著更新
+        for (YearMonth m = item.getStartMonth(); !m.isAfter(item.getLastMonth()); m = m.plusMonths(1)) {
+            refreshExistingBill(c, m, actorId);
+        }
+        return item;
+    }
+
+    public CardItem addCharge(long chatId, long cardId, long actorId, String note, BigDecimal amount, YearMonth month) {
+        BankCard c = owned(chatId, cardId, actorId);
+        CardItem item = items.save(CardItem.charge(c.getId(), cleanNote(note), amount, month, actorId));
+        refreshExistingBill(c, month, actorId);
+        return item;
+    }
+
+    @Transactional(readOnly = true)
+    public CardItem item(long chatId, long itemId) {
+        CardItem item = items.findByIdAndDeletedFalse(itemId)
+                .orElseThrow(() -> new BotException("找不到這筆（可能已刪除）"));
+        card(chatId, item.getCardId()); // 確認是這個群組的卡
+        return item;
+    }
+
+    public CardItem deleteItem(long chatId, long itemId, long actorId) {
+        CardItem item = item(chatId, itemId);
+        BankCard c = owned(chatId, item.getCardId(), actorId);
+        item.markDeleted();
+        for (YearMonth m = item.getStartMonth(); !m.isAfter(item.getLastMonth()); m = m.plusMonths(1)) {
+            refreshExistingBill(c, m, actorId);
+        }
+        return item;
+    }
+
+    // ---- 帳單 ----
+
+    @Transactional(readOnly = true)
+    public Statement statement(BankCard c, YearMonth month) {
+        List<CardItem> active = items.findByCardIdAndDeletedFalseOrderByIdAsc(c.getId()).stream()
+                .filter(i -> i.appliesTo(month)).toList();
+        List<CardItem> installments = active.stream().filter(CardItem::isInstallment).toList();
+        List<CardItem> charges = active.stream().filter(i -> !i.isInstallment()).toList();
+        BigDecimal total = active.stream().map(CardItem::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        return new Statement(c, month, installments, charges, total, bill(c, month), c.isClosed(month, today()));
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<Entry> bill(BankCard c, YearMonth month) {
+        return entries.findFirstByCardIdAndBillingMonthAndDeletedFalse(c.getId(), month.atDay(1));
+    }
+
+    /** 手動產生 / 更新某期帳單（未結帳的月份也可以先產生）。 */
+    public BillResult generateBill(long chatId, long cardId, long actorId, YearMonth month) {
+        BankCard c = owned(chatId, cardId, actorId);
+        Optional<Entry> existing = bill(c, month);
+        if (existing.isPresent() && existing.get().isPaid()) {
+            throw new BotException("這期帳單已標記為已轉帳，不會再更新金額");
+        }
+        return syncBill(c, month, actorId);
+    }
+
+    /** 已結帳但還沒有帳單的最近一期，自動產生帳單。回傳新產生的數量。 */
+    public int closeStatements() {
+        int created = 0;
+        LocalDate today = today();
+        for (BankCard c : cards.findByDeletedFalse()) {
+            YearMonth last = c.openMonth(today).minusMonths(1);
+            // 卡片建立之前的月份不補產生
+            if (c.statementDate(last).isBefore(LocalDate.ofInstant(c.getCreatedAt(), clock.getZone()))) continue;
+            if (bill(c, last).isEmpty() && syncBill(c, last, c.getOwnerId()).created()) created++;
+        }
+        return created;
+    }
+
+    /** 帳單已存在且未轉帳時，依目前的分期 / 消費更新金額。 */
+    private void refreshExistingBill(BankCard c, YearMonth month, long actorId) {
+        bill(c, month).filter(e -> !e.isPaid()).ifPresent(e -> syncBill(c, month, actorId));
+    }
+
+    private BillResult syncBill(BankCard c, YearMonth month, long actorId) {
+        Statement s = statement(c, month);
+        Optional<Entry> existing = s.bill();
+        if (existing.isEmpty()) {
+            if (s.isEmpty()) return new BillResult(null, false, null);
+            Entry e = ledger.add(c.getChatId(), c.getOwnerId(), s.total(), c.billNote(), actorId,
+                    month.atDay(1), c.dueDate(month));
+            e.linkCard(c.getId());
+            return new BillResult(e, true, null);
+        }
+        Entry e = existing.get();
+        BigDecimal before = e.getAmount();
+        if (s.isEmpty()) {
+            ledger.delete(c.getChatId(), e.getId(), actorId);
+            return new BillResult(null, false, before);
+        }
+        if (before.compareTo(s.total()) != 0) {
+            ledger.adjust(c.getChatId(), e.getId(), new Adjustment(Adjustment.Op.SET, s.total()), actorId);
+        }
+        return new BillResult(e, false, before);
+    }
+
+    private BankCard owned(long chatId, long cardId, long actorId) {
+        BankCard c = card(chatId, cardId);
+        if (c.getOwnerId() != actorId) {
+            throw new BotException("這是 " + ledger.memberLabel(chatId, c.getOwnerId()) + " 的銀行卡，只有本人可以修改");
+        }
+        return c;
+    }
+
+    private static void checkDays(int statementDay, int dueDay) {
+        if (statementDay < 1 || statementDay > 31 || dueDay < 1 || dueDay > 31) {
+            throw new BotException("結帳日和繳費期限要是 1 ~ 31 號");
+        }
+        if (statementDay == dueDay) throw new BotException("結帳日和繳費期限不能是同一天");
+    }
+
+    private static String cleanNote(String note) {
+        if (note == null || note.isBlank()) return null;
+        String n = note.trim();
+        return n.length() > MAX_NOTE ? n.substring(0, MAX_NOTE) : n;
+    }
+}

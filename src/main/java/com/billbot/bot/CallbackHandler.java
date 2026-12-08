@@ -24,6 +24,7 @@ import org.springframework.stereotype.Component;
  * ask:add                開始「記一筆」引導流程（見 {@link AddWizard}）
  * w:{draftId}:...        「記一筆」引導流程的按鈕
  * ask:adj:{id} | ask:set:{id}   送出需要打字回覆的提示
+ * bk / bc / bg / bi / bix / bd / bdx、ask:card / inst / chg / cday   銀行帳單（見 {@link BankHandler}）
  * noop              不做事（頁碼按鈕）
  * </pre>
  */
@@ -33,11 +34,13 @@ public class CallbackHandler {
     private final LedgerService ledger;
     private final Views views;
     private final AddWizard wizard;
+    private final BankHandler bank;
 
-    public CallbackHandler(LedgerService ledger, Views views, AddWizard wizard) {
+    public CallbackHandler(LedgerService ledger, Views views, AddWizard wizard, BankHandler bank) {
         this.ledger = ledger;
         this.views = views;
         this.wizard = wizard;
+        this.bank = bank;
     }
 
     public CallbackResult handle(CallbackEvent ev) {
@@ -62,6 +65,7 @@ public class CallbackHandler {
                 case "dc" -> CallbackResult.edit("已刪除", views.deleted(ledger.delete(chat, num(p, 1), ev.fromId())));
                 case "a" -> adjust(ev, num(p, 1), p.length > 2 ? p[2] : "");
                 case "ask" -> ask(ev, p);
+                case "bk", "bc", "bg", "bi", "bix", "bd", "bdx" -> bank.handle(ev, p);
                 case "noop" -> new CallbackResult(null, false, null, null);
                 default -> CallbackResult.error("這個按鈕已失效，請重新開啟 /menu");
             };
@@ -88,6 +92,7 @@ public class CallbackHandler {
             case "add" -> CallbackResult.send(wizard.start(ev.chatId(), ev.fromId()));
             case "adj" -> CallbackResult.send(views.adjustPrompt(ev.chatId(), num(p, 2), mention));
             case "set" -> CallbackResult.send(views.setPrompt(ev.chatId(), num(p, 2), mention));
+            case "card", "inst", "chg", "cday" -> CallbackResult.send(bank.prompt(ev, p, mention));
             default -> CallbackResult.error("這個按鈕已失效，請重新開啟 /menu");
         };
     }

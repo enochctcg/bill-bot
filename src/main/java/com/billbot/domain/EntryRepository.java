@@ -21,6 +21,9 @@ public interface EntryRepository extends JpaRepository<Entry, Long> {
 
     Optional<Entry> findByIdAndChatIdAndDeletedFalse(Long id, Long chatId);
 
+    /** 某張銀行卡某期自動產生的帳單。 */
+    Optional<Entry> findFirstByCardIdAndBillingMonthAndDeletedFalse(Long cardId, java.time.LocalDate billingMonth);
+
     @Query("select coalesce(sum(e.amount), 0) from Entry e where e.chatId = ?1 and e.ownerId = ?2 and e.deleted = false")
     BigDecimal sumByOwner(Long chatId, Long ownerId);
 

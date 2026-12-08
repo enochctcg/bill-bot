@@ -82,7 +82,7 @@ class ButtonFlowTest {
     @Test
     void menuHasButtons() {
         Reply menu = say(ALICE, "/menu");
-        assertThat(data(menu)).containsExactly("ask:add", "st:u:0", "st:p:0", "me", "mem:0", "sum");
+        assertThat(data(menu)).containsExactly("ask:add", "st:u:0", "st:p:0", "me", "mem:0", "bk", "sum");
         assertThat(say(ALICE, "/start").text()).isEqualTo(menu.text());
     }
 

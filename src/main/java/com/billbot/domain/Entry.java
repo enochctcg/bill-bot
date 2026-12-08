@@ -44,6 +44,9 @@ public class Entry {
     /** 繳費期限，可為 null（不設定）。 */
     private LocalDate dueDate;
 
+    /** 由銀行卡帳單自動產生時，記下來源卡片；一般項目為 null。 */
+    private Long cardId;
+
     /** 是否已轉帳。 */
     @Column(nullable = false)
     private boolean paid = false;
@@ -82,6 +85,11 @@ public class Entry {
     public boolean isPaid() { return paid; }
     public LocalDate getBillingMonth() { return billingMonth; }
     public LocalDate getDueDate() { return dueDate; }
+    public Long getCardId() { return cardId; }
+
+    public void linkCard(Long cardId) {
+        this.cardId = cardId;
+    }
 
     /** 最後變更時間：沒改過就是建立時間。 */
     public Instant getChangedAt() { return updatedAt != null ? updatedAt : createdAt; }

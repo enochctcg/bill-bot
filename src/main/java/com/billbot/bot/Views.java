@@ -150,7 +150,7 @@ public class Views {
                 List.of(btn("➕ 記一筆", "ask:add")),
                 List.of(btn(UNPAID + " 未轉帳", "st:u:0"), btn(PAID + " 已轉帳", "st:p:0")),
                 List.of(btn("📋 我的項目", "me"), btn("👥 查成員項目", "mem:0")),
-                List.of(btn("📊 群組合計", "sum"))));
+                List.of(btn("💳 銀行帳單", "bk"), btn("📊 群組合計", "sum"))));
     }
 
     /** 群組中所有某種轉帳狀態的項目。 */
@@ -231,13 +231,18 @@ public class Views {
         Button payToggle = e.isPaid()
                 ? btn("↩️ 改回未轉帳 " + UNPAID, "pay:" + id + ":0")
                 : btn("標記已轉帳 " + PAID, "pay:" + id + ":1");
-        return List.of(
+        List<List<Button>> kb = new ArrayList<>(List.of(
                 List.of(payToggle),
                 plus,
                 minus,
                 List.of(btn("✏️ 自訂增減", "ask:adj:" + id), btn("🟰 設定金額", "ask:set:" + id)),
-                List.of(btn("🕘 修改紀錄", "h:" + id), btn("🗑 刪除", "d:" + id)),
-                List.of(btn("⬅️ 返回清單", "l:" + e.getOwnerId() + ":" + code(e.isPaid()) + ":0"), home()));
+                List.of(btn("🕘 修改紀錄", "h:" + id), btn("🗑 刪除", "d:" + id))));
+        if (e.getCardId() != null && e.getBillingMonth() != null) {
+            // 銀行卡自動產生的帳單：可以回去看分期 / 消費明細
+            kb.add(List.of(btn("💳 帳單明細", "bc:" + e.getCardId() + ":" + e.getBillingMonth().format(DateTimeFormatter.ofPattern("yyyyMM")))));
+        }
+        kb.add(List.of(btn("⬅️ 返回清單", "l:" + e.getOwnerId() + ":" + code(e.isPaid()) + ":0"), home()));
+        return kb;
     }
 
     public Reply history(long chatId, long entryId) {

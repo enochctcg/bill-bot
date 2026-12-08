@@ -41,6 +41,7 @@ public class CommandHandler {
             /unpaid 編號 — 改回未轉帳 ❌
             /del 編號 — 刪除
             /history 編號 — 查看修改紀錄
+            /card — 💳 銀行帳單：設定銀行卡的結帳日與繳費期限，記錄分期與每月新增消費
             """;
 
     private static final Pattern ADJUST_PROMPT = Pattern.compile("^✏️ #(\\d+) " + Views.ADJUST_PROMPT);
@@ -49,12 +50,14 @@ public class CommandHandler {
     private final LedgerService ledger;
     private final Views views;
     private final AddWizard wizard;
+    private final BankHandler bank;
     private final Clock clock;
 
-    public CommandHandler(LedgerService ledger, Views views, AddWizard wizard, Clock clock) {
+    public CommandHandler(LedgerService ledger, Views views, AddWizard wizard, BankHandler bank, Clock clock) {
         this.ledger = ledger;
         this.views = views;
         this.wizard = wizard;
+        this.bank = bank;
         this.clock = clock;
     }
 
@@ -78,6 +81,8 @@ public class CommandHandler {
                 if (msg.replyToBotText() == null) return Optional.empty();
                 Optional<MessageOutcome> wizardAnswer = wizard.answer(msg, msg.replyToBotText());
                 if (wizardAnswer.isPresent()) return wizardAnswer;
+                Optional<Reply> bankAnswer = bank.answer(msg, msg.replyToBotText());
+                if (bankAnswer.isPresent()) return bankAnswer.map(MessageOutcome::of);
                 return Optional.ofNullable(answerPrompt(msg, text)).map(MessageOutcome::of);
             }
 
@@ -93,6 +98,7 @@ public class CommandHandler {
                 case "list" -> views.ownerList(msg.chatId(), resolveTarget(msg, args), false, 0);
                 case "total" -> total(msg, args);
                 case "all" -> views.summary(msg.chatId());
+                case "card", "bank" -> bank.cards(msg.chatId(), msg.fromId());
                 case "edit" -> edit(msg, args);
                 case "paid" -> paid(msg, requireId(args, "/paid 編號"), true);
                 case "unpaid" -> paid(msg, requireId(args, "/unpaid 編號"), false);
