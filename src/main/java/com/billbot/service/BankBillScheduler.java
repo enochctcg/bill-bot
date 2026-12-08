@@ -7,7 +7,7 @@ import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-/** 每天（與啟動時）檢查銀行卡是否過了結帳日，自動產生該期帳單。 */
+/** 每天（與啟動時）檢查信用卡是否過了結帳日，自動產生該期帳單。 */
 @Component
 public class BankBillScheduler {
 
@@ -32,9 +32,9 @@ public class BankBillScheduler {
     private void run() {
         try {
             int created = bank.closeStatements();
-            if (created > 0) log.info("已自動產生 {} 筆銀行卡帳單", created);
+            if (created > 0) log.info("已自動產生 {} 筆信用卡帳單", created);
         } catch (RuntimeException e) {
-            log.error("自動產生銀行卡帳單失敗", e);
+            log.error("自動產生信用卡帳單失敗", e);
         }
     }
 }

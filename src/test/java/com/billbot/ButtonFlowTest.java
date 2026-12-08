@@ -82,8 +82,19 @@ class ButtonFlowTest {
     @Test
     void menuHasButtons() {
         Reply menu = say(ALICE, "/menu");
-        assertThat(data(menu)).containsExactly("ask:add", "st:u:0", "st:p:0", "me", "mem:0", "bk", "sum");
-        assertThat(say(ALICE, "/start").text()).isEqualTo(menu.text());
+        java.time.YearMonth now = java.time.YearMonth.now(java.time.ZoneId.of("Asia/Taipei"));
+        java.time.format.DateTimeFormatter f = java.time.format.DateTimeFormatter.ofPattern("yyyyMM");
+        assertThat(data(menu)).containsExactly("mo:" + now.minusMonths(1).format(f), "mo:" + now.format(f),
+                "mo:" + now.plusMonths(1).format(f), "ask:add", "cfg");
+        assertThat(menu.text()).contains("📒 <b>記帳首頁</b>");
+        // 設定裡放原本的清單入口
+        assertThat(data(press(ALICE, "cfg").edit())).contains("bk", "st:u:0", "st:p:0", "me", "mem:0", "sum", "menu");
+        // 月份帳單：本月記一筆後會出現在當月
+        reply(ALICE, "500 房租", "➕ 記一筆\n@alice 請「回覆這則訊息」輸入金額與備註，例：1000 午餐");
+        Reply month = press(ALICE, "mo:" + now.format(f)).edit();
+        assertThat(month.text()).contains("📅 <b>" + now.format(java.time.format.DateTimeFormatter.ofPattern("yyyy/MM")) + " 帳單</b>", "房租", "<b>500</b>");
+        assertThat(data(month)).contains("mo:" + now.minusMonths(1).format(f), "mo:" + now.plusMonths(1).format(f), "ask:add", "menu");
+        assertThat(say(ALICE, "/start").text()).isEqualTo(say(ALICE, "/menu").text()).contains("<b>500</b>");
     }
 
     @Test

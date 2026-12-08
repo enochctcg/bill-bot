@@ -10,7 +10,7 @@ import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.temporal.ChronoUnit;
 
-/** 銀行卡帳單上的一筆：分期（每月一期）或單月的新增消費。 */
+/** 信用卡帳單上的一筆：分期（每月一期）或單月的新增消費。 */
 @Entity
 @Table(name = "card_item", indexes = @Index(name = "idx_item_card", columnList = "cardId"))
 public class CardItem {

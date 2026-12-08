@@ -12,7 +12,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * 銀行卡帳單：每人設定自己的銀行卡（結帳日、繳費期限），記錄分期與每期新增消費。
+ * 信用卡帳單：每人設定自己的信用卡（結帳日、繳費期限），記錄分期與每期新增消費。
  *
  * <p>帳單只記「本期總帳」：某期結帳後，該期記的總帳金額會合成一筆項目（例：中信卡費）放進未轉帳清單，
  * 期限依該卡的繳費期限；之後再修改該期總帳，未轉帳的帳單金額會跟著更新。
@@ -64,7 +64,7 @@ public class BankService {
         return LocalDate.now(clock);
     }
 
-    // ---- 銀行卡 ----
+    // ---- 信用卡 ----
 
     @Transactional(readOnly = true)
     public List<BankCard> cardsOf(long chatId, long ownerId) {
@@ -74,17 +74,17 @@ public class BankService {
     @Transactional(readOnly = true)
     public BankCard card(long chatId, long cardId) {
         return cards.findByIdAndChatIdAndDeletedFalse(cardId, chatId)
-                .orElseThrow(() -> new BotException("找不到這張銀行卡（可能已刪除）"));
+                .orElseThrow(() -> new BotException("找不到這張信用卡（可能已刪除）"));
     }
 
     public BankCard addCard(long chatId, long ownerId, String name, int statementDay, int dueDay) {
         String n = name == null ? "" : name.trim();
-        if (n.isEmpty()) throw new BotException("請輸入銀行卡名稱，例：中信");
+        if (n.isEmpty()) throw new BotException("請輸入信用卡名稱，例：中信");
         if (n.length() > MAX_NAME) n = n.substring(0, MAX_NAME);
         checkDays(statementDay, dueDay);
         String finalName = n;
         if (cardsOf(chatId, ownerId).stream().anyMatch(c -> c.getName().equals(finalName))) {
-            throw new BotException("你已經有一張叫「" + finalName + "」的銀行卡了");
+            throw new BotException("你已經有一張叫「" + finalName + "」的信用卡了");
         }
         return cards.save(new BankCard(chatId, ownerId, n, statementDay, dueDay));
     }
@@ -102,6 +102,17 @@ public class BankService {
         return c;
     }
 
+    /** 群組裡 viewerId 看得到的信用卡：自己的全部 + 別人公開的；自己的排前面。 */
+    @Transactional(readOnly = true)
+    public List<BankCard> visibleCards(long chatId, long viewerId) {
+        return cards.findByChatIdAndDeletedFalseOrderByIdAsc(chatId).stream()
+                .filter(c -> c.viewableBy(viewerId))
+                .sorted(java.util.Comparator.comparing((BankCard c) -> c.getOwnerId() != viewerId)
+                        .thenComparing(BankCard::getOwnerId)
+                        .thenComparing(BankCard::getId))
+                .toList();
+    }
+
     /** 只有本人能操作的畫面（修改日期、刪除確認、新增提示）先檢查。 */
     @Transactional(readOnly = true)
     public BankCard ownedCard(long chatId, long cardId, long actorId) {
@@ -113,7 +124,7 @@ public class BankService {
     public BankCard viewable(long chatId, long cardId, long viewerId) {
         BankCard c = card(chatId, cardId);
         if (!c.viewableBy(viewerId)) {
-            throw new BotException("這是 " + ledger.memberLabel(chatId, c.getOwnerId()) + " 不公開的銀行卡，只有本人可以查看");
+            throw new BotException("這是 " + ledger.memberLabel(chatId, c.getOwnerId()) + " 不公開的信用卡，只有本人可以查看");
         }
         return c;
     }
@@ -182,7 +193,7 @@ public class BankService {
     }
 
     /**
-     * 給未轉帳清單顯示的銀行帳單提醒（都是還沒產生帳單的期數）：
+     * 給未轉帳清單顯示的信用卡帳單提醒（都是還沒產生帳單的期數）：
      * <ul>
      *   <li>目前這期（還沒出帳）：有記總帳或有分期就提醒</li>
      *   <li>上一期（已結帳，且結帳日在設定這張卡之後）：有記總帳才提醒</li>
@@ -203,6 +214,20 @@ public class BankService {
             if (!createdAfterStatement(c, last.month()) && last.hasCharges() && last.bill().isEmpty()) result.add(last);
             Statement current = statement(c, open);
             if (current.bill().isEmpty() && (current.hasCharges() || !current.installments().isEmpty())) result.add(current);
+        }
+        result.sort(java.util.Comparator.comparing((Statement s) -> s.card().dueDate(s.month())));
+        return result;
+    }
+
+    /**
+     * 月份總覽用：viewerId 看得到的信用卡在 month 這期還沒產生帳單、但有記總帳或分期的帳單。
+     */
+    @Transactional(readOnly = true)
+    public List<Statement> monthStatements(long chatId, YearMonth month, long viewerId) {
+        List<Statement> result = new java.util.ArrayList<>();
+        for (BankCard c : visibleCards(chatId, viewerId)) {
+            Statement s = statement(c, month);
+            if (s.bill().isEmpty() && (s.hasCharges() || !s.installments().isEmpty())) result.add(s);
         }
         result.sort(java.util.Comparator.comparing((Statement s) -> s.card().dueDate(s.month())));
         return result;
@@ -265,7 +290,7 @@ public class BankService {
     private BankCard owned(long chatId, long cardId, long actorId) {
         BankCard c = card(chatId, cardId);
         if (c.getOwnerId() != actorId) {
-            throw new BotException("這是 " + ledger.memberLabel(chatId, c.getOwnerId()) + " 的銀行卡，只有本人可以修改");
+            throw new BotException("這是 " + ledger.memberLabel(chatId, c.getOwnerId()) + " 的信用卡，只有本人可以修改");
         }
         return c;
     }

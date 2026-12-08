@@ -10,7 +10,9 @@ import org.springframework.stereotype.Component;
  * 處理按鈕。callback data 格式（Telegram 限制 64 bytes）：
  *
  * <pre>
- * menu                   主選單
+ * menu                   首頁（上個月 / 這個月 / 下個月、記一筆、設定）
+ * mo:{yyyyMM}            某個月份的帳單
+ * cfg                    設定
  * me                     按的人自己的未轉帳項目
  * sum                    群組合計
  * st:{u|p}:{page}        群組所有未轉帳(u) / 已轉帳(p) 項目
@@ -25,7 +27,7 @@ import org.springframework.stereotype.Component;
  * ask:add                開始「記一筆」引導流程（見 {@link AddWizard}）
  * w:{draftId}:...        「記一筆」引導流程的按鈕
  * ask:adj:{id} | ask:set:{id}   送出需要打字回覆的提示
- * bk / bc / bg / bi / bix / bd / bdx / ba / bb / bsd / bdd / bcd / bce / bcf、ask:card / inst / chg   銀行帳單（見 {@link BankHandler}）
+ * bk / bc / bg / bi / bix / bd / bdx / ba / bb / bsd / bdd / bcd / bce / bcf、ask:card / inst / chg   信用卡帳單（見 {@link BankHandler}）
  * noop              不做事（頁碼按鈕）
  * </pre>
  */
@@ -50,7 +52,9 @@ public class CallbackHandler {
         long chat = ev.chatId();
         try {
             return switch (p[0]) {
-                case "menu" -> CallbackResult.edit(views.menu());
+                case "menu" -> CallbackResult.edit(views.menu(chat));
+                case "mo" -> CallbackResult.edit(views.monthView(chat, ev.fromId(), month(p, 1)));
+                case "cfg" -> CallbackResult.edit(views.settings());
                 case "w" -> wizard.handle(ev);
                 case "me" -> CallbackResult.edit(views.ownerList(chat, ev.fromId(), ev.fromId(), false, 0));
                 case "st" -> CallbackResult.edit(views.statusList(chat, ev.fromId(), paid(p, 1), (int) num(p, 2)));
@@ -113,6 +117,14 @@ public class CallbackHandler {
             throw new BotException("這個按鈕已失效，請重新開啟 /menu");
         }
         return p[i].equals("p");
+    }
+
+    private static java.time.YearMonth month(String[] p, int i) {
+        try {
+            return java.time.YearMonth.parse(p[i], java.time.format.DateTimeFormatter.ofPattern("yyyyMM"));
+        } catch (RuntimeException e) {
+            throw new BotException("這個按鈕已失效，請重新開啟 /menu");
+        }
     }
 
     private static long num(String[] p, int i) {

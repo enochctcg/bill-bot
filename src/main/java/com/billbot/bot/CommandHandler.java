@@ -41,7 +41,7 @@ public class CommandHandler {
             /unpaid 編號 — 改回未轉帳 ❌
             /del 編號 — 刪除
             /history 編號 — 查看修改紀錄
-            /card — 💳 銀行帳單：設定銀行卡的結帳日與繳費期限，記錄分期與每月新增消費
+            /card — 💳 信用卡帳單：設定信用卡的結帳日與繳費期限，記錄分期與每月新增消費
             """;
 
     private static final Pattern ADJUST_PROMPT = Pattern.compile("^✏️ #(\\d+) " + Views.ADJUST_PROMPT);
@@ -93,7 +93,7 @@ public class CommandHandler {
 
             return Optional.ofNullable(switch (command) {
                 case "add" -> args.isEmpty() ? wizard.start(msg.chatId(), msg.fromId()) : add(msg, args);
-                case "start", "menu" -> views.menu();
+                case "start", "menu" -> views.menu(msg.chatId());
                 case "help" -> Reply.withButtons(HELP, List.of(List.of(home())));
                 case "list" -> views.ownerList(msg.chatId(), resolveTarget(msg, args), msg.fromId(), false, 0);
                 case "total" -> total(msg, args);

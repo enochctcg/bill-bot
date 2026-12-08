@@ -44,7 +44,7 @@ public class Entry {
     /** 繳費期限，可為 null（不設定）。 */
     private LocalDate dueDate;
 
-    /** 由銀行卡帳單自動產生時，記下來源卡片；一般項目為 null。 */
+    /** 由信用卡帳單自動產生時，記下來源卡片；一般項目為 null。 */
     private Long cardId;
 
     /** 是否已轉帳。 */

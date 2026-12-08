@@ -90,6 +90,12 @@ public class LedgerService {
         return entries.findByChatIdAndPaidAndDeletedFalseOrderByIdAsc(chatId, paid);
     }
 
+    /** 群組某個月份（記帳月份）的所有項目。 */
+    @Transactional(readOnly = true)
+    public List<Entry> listByMonth(Long chatId, java.time.YearMonth month) {
+        return entries.findByChatIdAndBillingMonthAndDeletedFalseOrderByIdAsc(chatId, month.atDay(1));
+    }
+
     /** 每個人的未轉帳 / 已轉帳合計，未轉帳多的排前面。 */
     @Transactional(readOnly = true)
     public List<OwnerTotal> summary(Long chatId) {

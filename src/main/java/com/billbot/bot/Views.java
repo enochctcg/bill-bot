@@ -12,6 +12,7 @@ import org.springframework.stereotype.Component;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -38,6 +39,7 @@ public class Views {
     static final String UNPAID = "❌";
 
     private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("yyyy/MM");
+    private static final DateTimeFormatter YYYYMM = DateTimeFormatter.ofPattern("yyyyMM");
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("yyyy/MM/dd");
 
     private final LedgerService ledger;
@@ -118,40 +120,48 @@ public class Views {
                 + Amounts.format(sum(items)) + "</b>";
     }
 
-    /** 卡片清單內文（含標題、分頁內的卡片、尚未產生的銀行帳單、提示）。 */
+    /** 卡片清單內文（含標題、分頁內的卡片、尚未產生的信用卡帳單、提示）。 */
     private String cards(String title, List<Entry> page, List<Statement> pending, boolean withOwner) {
         StringBuilder sb = new StringBuilder(title).append("\n");
         for (Entry e : page) sb.append("\n").append(card(e)).append("\n");
         if (!pending.isEmpty()) {
-            sb.append("\n💳 <b>銀行帳單提醒（尚未產生帳單）</b>\n");
+            sb.append("\n💳 <b>信用卡帳單</b>\n");
             for (Statement s : pending) sb.append(pendingLine(s, withOwner)).append("\n");
-            if (pending.stream().anyMatch(Statement::hasCharges)) sb.append("按「🧾 產生」就會加入未轉帳\n");
         }
         return sb.append("\n👇 點選項目可以修改或標記轉帳").toString();
     }
 
     /**
+     * 每家銀行一行，明細（分期 / 總帳）點進去才看得到：
      * <pre>
-     * 　聯邦（2026/12）💰 <b>41,500</b> 元・12/17 結帳      ← 已記總帳
-     * 　聯邦（2026/12）未出帳・12/17 結帳                    ← 只有分期
-     * 　　📦 Dior包包 14,833（第 2/6 期）
+     * 　PSE Enoch <b>聯邦</b> 2026/12・出帳 12/17・繳費 01/02
+     * 　　💰 <b>41,500</b> 元・📦 分期 <b>26,833</b>
      * </pre>
      */
     private String pendingLine(Statement s, boolean withOwner) {
         String who = withOwner ? Reply.escape(ledger.memberLabel(s.card().getChatId(), s.card().getOwnerId())) + " " : "";
-        String when = s.closed() ? "已結帳" : shortDate(s.card().statementDate(s.month())) + " 結帳";
-        StringBuilder sb = new StringBuilder("　" + who + Reply.escape(s.card().getName())
-                + "（" + formatMonth(s.month().atDay(1)) + "）");
-        sb.append(s.hasCharges() ? "💰 <b>" + Amounts.format(s.total()) + "</b> 元・" + when : "未出帳・" + when);
-        for (var i : s.installments()) {
-            sb.append("\n　　📦 ").append(Reply.escape(i.getNote() == null ? "分期" : i.getNote())).append(" ")
-                    .append(Amounts.format(i.getAmount()))
-                    .append("（第 ").append(i.periodIn(s.month())).append("/").append(i.getTotalPeriods()).append(" 期）");
-        }
-        if (s.installments().size() > 1) {
-            sb.append("\n　　分期小計 ").append(Amounts.format(s.installmentTotal()));
-        }
-        return sb.toString();
+        StringBuilder sb = new StringBuilder("　" + who + "<b>" + Reply.escape(s.card().getName()) + "</b> "
+                + formatMonth(s.month().atDay(1))
+                + "・出帳 " + shortDate(s.card().statementDate(s.month()))
+                + "・繳費 " + shortDate(s.card().dueDate(s.month())));
+        return withAmounts(sb, s);
+    }
+
+    /** 月份總覽用：　PSE Enoch <b>中信</b>・⏳ 未出帳 12/26・繳費 01/12 */
+    private String statementLine(Statement s, boolean withOwner) {
+        String who = withOwner ? Reply.escape(ledger.memberLabel(s.card().getChatId(), s.card().getOwnerId())) + " " : "";
+        String status = s.closed() ? "📭 已出帳 " : "⏳ 未出帳 ";
+        StringBuilder sb = new StringBuilder("　" + who + "<b>" + Reply.escape(s.card().getName()) + "</b>・"
+                + status + shortDate(s.card().statementDate(s.month()))
+                + "・繳費 " + shortDate(s.card().dueDate(s.month())));
+        return withAmounts(sb, s);
+    }
+
+    private static String withAmounts(StringBuilder sb, Statement s) {
+        List<String> parts = new ArrayList<>();
+        parts.add(s.hasCharges() ? "💰 <b>" + Amounts.format(s.total()) + "</b> 元" : "💰 總帳未記錄");
+        if (!s.installments().isEmpty()) parts.add("📦 分期 <b>" + Amounts.format(s.installmentTotal()) + "</b>");
+        return sb.append("\n　　").append(String.join("・", parts)).toString();
     }
 
     /**
@@ -164,7 +174,7 @@ public class Views {
             String name = s.card().getName() + " " + formatMonth(s.month().atDay(1));
             kb.add(List.of(s.hasCharges()
                     ? btn("🧾 產生 " + name + " 帳單 " + Amounts.format(s.total()), "bg:" + s.card().getId() + ":" + ym + ":" + back)
-                    : btn("💳 查看 " + name + " 分期", "bc:" + s.card().getId() + ":" + ym)));
+                    : btn("💳 " + name, "bc:" + s.card().getId() + ":" + ym)));
         }
     }
 
@@ -192,12 +202,76 @@ public class Views {
 
     // ---- 畫面 ----
 
-    public Reply menu() {
-        return Reply.withButtons("📒 記帳選單\n請選擇要做的事：", List.of(
+    /**
+     * 首頁：上個月、這個月、下個月的未轉帳合計，點月份看該月帳單；另外有「記一筆」與「設定」。
+     * <pre>
+     * 📒 <b>記帳首頁</b>
+     * 11 月　❌ <b>79,454</b>
+     * 📍 12 月　❌ <b>31,000</b>
+     * 01 月　❌ <b>0</b>
+     * </pre>
+     */
+    public Reply menu(long chatId) {
+        YearMonth now = YearMonth.now(clock);
+        StringBuilder sb = new StringBuilder("📒 <b>記帳首頁</b>\n");
+        List<Button> months = new ArrayList<>();
+        for (YearMonth m : List.of(now.minusMonths(1), now, now.plusMonths(1))) {
+            List<Entry> items = ledger.listByMonth(chatId, m);
+            BigDecimal unpaid = sum(items.stream().filter(e -> !e.isPaid()).toList());
+            String label = (m.equals(now) ? "📍 " : "") + monthLabel(m, now);
+            sb.append("\n").append(label).append("　").append(UNPAID).append(" 未轉帳 <b>")
+                    .append(Amounts.format(unpaid)).append("</b>");
+            months.add(btn(label, "mo:" + m.format(YYYYMM)));
+        }
+        sb.append("\n\n👇 點月份查看當月帳單");
+        return Reply.htmlWithButtons(sb.toString(), List.of(
+                months,
                 List.of(btn("➕ 記一筆", "ask:add")),
+                List.of(btn("⚙️ 設定", "cfg"))));
+    }
+
+    /** 12 月；跨年的月份顯示 2027/01。 */
+    private static String monthLabel(YearMonth m, YearMonth now) {
+        return m.getYear() == now.getYear() ? m.getMonthValue() + " 月" : m.getYear() + "/" + String.format("%02d", m.getMonthValue());
+    }
+
+    /** 設定：信用卡與其他查詢功能。 */
+    public Reply settings() {
+        return Reply.htmlWithButtons("⚙️ <b>設定</b>", List.of(
+                List.of(btn("💳 信用卡", "bk")),
                 List.of(btn(UNPAID + " 未轉帳", "st:u:0"), btn(PAID + " 已轉帳", "st:p:0")),
                 List.of(btn("📋 我的項目", "me"), btn("👥 查成員項目", "mem:0")),
-                List.of(btn("💳 銀行帳單", "bk"), btn("📊 群組合計", "sum"))));
+                List.of(btn("📊 群組合計", "sum")),
+                List.of(home())));
+    }
+
+    /**
+     * 某個月份的帳單：該月的項目（房租、房貸、已產生的卡費…）+ 信用卡還沒產生帳單的那期（未出帳 / 已出帳）。
+     */
+    public Reply monthView(long chatId, long viewerId, YearMonth month) {
+        List<Entry> items = ledger.listByMonth(chatId, month).stream()
+                .sorted(Comparator.comparing(Entry::isPaid).thenComparing(BY_DUE)).toList();
+        List<Statement> cardBills = bank.monthStatements(chatId, month, viewerId);
+        BigDecimal unpaid = sum(items.stream().filter(e -> !e.isPaid()).toList());
+        BigDecimal paid = sum(items.stream().filter(Entry::isPaid).toList());
+
+        StringBuilder sb = new StringBuilder("📅 <b>" + formatMonth(month.atDay(1)) + " 帳單</b>\n")
+                .append(UNPAID).append(" 未轉帳 <b>").append(Amounts.format(unpaid)).append("</b>｜")
+                .append(PAID).append(" 已轉帳 <b>").append(Amounts.format(paid)).append("</b>\n");
+        if (items.isEmpty() && cardBills.isEmpty()) sb.append("\n這個月還沒有帳單\n");
+        for (Entry e : items) sb.append("\n").append(card(e)).append("\n");
+        if (!cardBills.isEmpty()) {
+            sb.append("\n💳 <b>信用卡</b>\n");
+            for (Statement s : cardBills) sb.append(statementLine(s, true)).append("\n");
+        }
+
+        List<List<Button>> kb = new ArrayList<>();
+        for (Entry e : items) kb.add(List.of(btn(buttonLabel(e), "e:" + e.getId())));
+        addPendingButtons(kb, cardBills, "m");
+        kb.add(List.of(btn("◀️ " + monthLabel(month.minusMonths(1), YearMonth.now(clock)), "mo:" + month.minusMonths(1).format(YYYYMM)),
+                btn(monthLabel(month.plusMonths(1), YearMonth.now(clock)) + " ▶️", "mo:" + month.plusMonths(1).format(YYYYMM))));
+        kb.add(List.of(btn("➕ 記一筆", "ask:add"), home()));
+        return Reply.htmlWithButtons(sb.toString().trim(), kb);
     }
 
     /** 群組中所有某種轉帳狀態的項目。 */
@@ -209,7 +283,7 @@ public class Views {
         kb.add(tabs(paid, items.size(), otherCount, "st:"));
 
         if (items.isEmpty() && pending.isEmpty()) {
-            kb.add(List.of(home()));
+            kb.add(paid ? List.of(home()) : List.of(btn("💳 信用卡", "bk"), home()));
             return Reply.withButtons(icon(paid) + " 目前沒有" + statusName(paid) + "的項目", kb);
         }
         items = items.stream().sorted(BY_DUE).toList();
@@ -218,7 +292,7 @@ public class Views {
         for (Entry e : shown) kb.add(List.of(btn(buttonLabel(e), "e:" + e.getId())));
         addPager(kb, p, "st:" + code(paid) + ":");
         addPendingButtons(kb, pending, "u");
-        kb.add(List.of(btn("👥 查成員項目", "mem:0"), home()));
+        kb.add(footer(paid, btn("👥 查成員項目", "mem:0")));
         return Reply.htmlWithButtons(cards(listHeader(paid, items), shown, pending, true), kb);
     }
 
@@ -249,7 +323,8 @@ public class Views {
         kb.add(tabs(paid, items.size(), all.size() - items.size(), "l:" + ownerId + ":"));
 
         if (items.isEmpty() && pending.isEmpty()) {
-            kb.add(List.of(btn("➕ 記一筆", "ask:add"), home()));
+            kb.add(paid ? List.of(btn("➕ 記一筆", "ask:add"), home())
+                    : List.of(btn("➕ 記一筆", "ask:add"), btn("💳 信用卡", "bk"), home()));
             return Reply.withButtons("📭 " + who + " 沒有" + statusName(paid) + "的項目", kb);
         }
         items = items.stream().sorted(BY_DUE).toList();
@@ -258,7 +333,7 @@ public class Views {
         for (Entry e : shown) kb.add(List.of(btn(buttonLabel(e), "e:" + e.getId())));
         addPager(kb, p, "l:" + ownerId + ":" + code(paid) + ":");
         addPendingButtons(kb, pending, "l");
-        kb.add(List.of(btn("👥 成員", "mem:0"), home()));
+        kb.add(footer(paid, btn("👥 成員", "mem:0")));
         return Reply.htmlWithButtons(cards("📋 <b>" + Reply.escape(who) + "</b>\n" + listHeader(paid, items), shown, pending, false), kb);
     }
 
@@ -285,7 +360,7 @@ public class Views {
         kb.add(List.of(payToggle));
         List<Button> row = new ArrayList<>();
         if (e.getCardId() != null && e.getBillingMonth() != null) {
-            // 銀行卡自動產生的帳單：可以回去看該期明細
+            // 信用卡自動產生的帳單：可以回去看該期明細
             row.add(btn("💳 帳單明細", "bc:" + e.getCardId() + ":" + e.getBillingMonth().format(DateTimeFormatter.ofPattern("yyyyMM"))));
         }
         row.add(btn("✏️ 編輯", "ed:" + id));
@@ -378,6 +453,11 @@ public class Views {
 
     static Button view(long entryId) {
         return btn("🧾 查看 #" + entryId, "e:" + entryId);
+    }
+
+    /** 清單最下面一列；未轉帳清單多一顆「💳 信用卡」（設定信用卡、新增卡片的入口）。 */
+    private static List<Button> footer(boolean paid, Button members) {
+        return paid ? List.of(members, home()) : List.of(members, btn("💳 信用卡", "bk"), home());
     }
 
     /** 未轉帳 / 已轉帳 切換分頁，目前所在的那個前面加 ▶。 */
