@@ -136,6 +136,55 @@ class BankFlowTest {
     }
 
     @Test
+    void unpaidListShowsPendingBankBillsAndGeneratesFromThere() {
+        say(ALICE, "/menu"); // 讓 bot 認得 Alice 的名字
+        BankCard card = bank.addCard(GROUP, ALICE, "聯邦", 17, 2);
+        YearMonth open = card.openMonth(LocalDate.now(ZoneId.of("Asia/Taipei")));
+        String ym = YYYYMM.format(open);
+        bank.addInstallment(GROUP, card.getId(), ALICE, "Dior包包", new BigDecimal("14833"), 6, 2, open);
+        bank.addInstallment(GROUP, card.getId(), ALICE, "Dior外套", new BigDecimal("12000"), 6, 1, open);
+
+        // 群組未轉帳：還沒產生的銀行帳單也看得到，並有「產生」按鈕
+        Reply list = press(BOB, "st:u:0").edit();
+        assertThat(list.text()).contains("💳 <b>銀行帳單（尚未產生）</b>",
+                "Alice 聯邦（" + MONTH.format(open) + "）💰 <b>26,833</b> 元")
+                // 上一期在設定這張卡之前就結帳了，不列出
+                .doesNotContain("聯邦（" + MONTH.format(open.minusMonths(1)) + "）");
+        assertThat(data(list)).contains("bg:" + card.getId() + ":" + ym + ":u");
+        // 已轉帳頁不顯示
+        assertThat(press(BOB, "st:p:0").edit().text()).doesNotContain("尚未產生");
+        // 只有本人能產生
+        assertThat(press(BOB, "bg:" + card.getId() + ":" + ym + ":u").alert()).isTrue();
+
+        // 本人按「產生」→ 回到未轉帳清單，帳單已經在裡面
+        CallbackResult gen = press(ALICE, "bg:" + card.getId() + ":" + ym + ":u");
+        assertThat(gen.toast()).isEqualTo("已產生帳單 26,833");
+        assertThat(gen.edit().text()).contains("💳 <b>聯邦卡費</b>（" + MONTH.format(open) + "）", "💰 <b>26,833</b> 元")
+                .doesNotContain("尚未產生");
+        Entry bill = entries.findAll().get(0);
+        assertThat(data(gen.edit())).contains("e:" + bill.getId());
+
+        // 個人未轉帳清單也一樣（不重複顯示名字），產生後回到個人清單
+        BankCard ctbc = bank.addCard(GROUP, ALICE, "中信", 3, 18);
+        YearMonth ctbcOpen = ctbc.openMonth(LocalDate.now(ZoneId.of("Asia/Taipei")));
+        bank.addCharge(GROUP, ctbc.getId(), ALICE, "全聯", new BigDecimal("500"), ctbcOpen);
+        Reply mine = press(ALICE, "me").edit();
+        assertThat(mine.text()).contains("　中信（" + MONTH.format(ctbcOpen) + "）💰 <b>500</b>").doesNotContain("Alice 中信");
+        String bg = "bg:" + ctbc.getId() + ":" + YYYYMM.format(ctbcOpen) + ":l";
+        assertThat(data(mine)).contains(bg);
+        assertThat(press(ALICE, bg).edit().text()).contains("📋 <b>Alice</b>", "💳 <b>中信卡費</b>").doesNotContain("尚未產生");
+    }
+
+    @Test
+    void generatingFromCardScreenLinksToUnpaidList() {
+        BankCard card = bank.addCard(GROUP, ALICE, "中信", 3, 18);
+        bank.addCharge(GROUP, card.getId(), ALICE, "全聯", new BigDecimal("3500"), YearMonth.of(2026, 11));
+        Reply r = press(ALICE, "bg:" + card.getId() + ":202611").edit();
+        assertThat(r.text()).startsWith("🧾 已加入未轉帳：中信卡費 3,500（期限 ");
+        assertThat(data(r)).contains("l:" + ALICE + ":u:0");
+    }
+
+    @Test
     void deletingItemUpdatesBill() {
         BankCard card = bank.addCard(GROUP, ALICE, "中信", 3, 18);
         YearMonth m = YearMonth.of(2026, 11);

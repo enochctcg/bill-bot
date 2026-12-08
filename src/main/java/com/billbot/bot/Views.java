@@ -4,6 +4,8 @@ import com.billbot.bot.Reply.Button;
 import com.billbot.domain.Entry;
 import com.billbot.domain.EntryChange;
 import com.billbot.service.Amounts;
+import com.billbot.service.BankService;
+import com.billbot.service.BankService.Statement;
 import com.billbot.service.LedgerService;
 import org.springframework.stereotype.Component;
 
@@ -39,11 +41,13 @@ public class Views {
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("yyyy/MM/dd");
 
     private final LedgerService ledger;
+    private final BankService bank;
     private final Clock clock;
     private final DateTimeFormatter timeFormat;
 
-    public Views(LedgerService ledger, Clock clock) {
+    public Views(LedgerService ledger, BankService bank, Clock clock) {
         this.ledger = ledger;
+        this.bank = bank;
         this.clock = clock;
         this.timeFormat = DateTimeFormatter.ofPattern("MM/dd HH:mm").withZone(clock.getZone());
     }
@@ -93,7 +97,7 @@ public class Views {
      * </pre>
      */
     String card(Entry e) {
-        String mark = e.isPaid() ? PAID : overdue(e) ? "⚠️" : "📌";
+        String mark = e.isPaid() ? PAID : overdue(e) ? "⚠️" : e.getCardId() != null ? "💳" : "📌";
         String month = e.getBillingMonth() == null ? "" : "（" + formatMonth(e.getBillingMonth()) + "）";
         String due = e.getDueDate() == null ? "📅 無期限"
                 : overdue(e) ? "<b>📅 " + shortDate(e.getDueDate()) + " 已逾期</b>"
@@ -114,11 +118,33 @@ public class Views {
                 + Amounts.format(sum(items)) + "</b>";
     }
 
-    /** 卡片清單內文（含標題、分頁內的卡片、提示）。 */
-    private String cards(String title, List<Entry> page) {
+    /** 卡片清單內文（含標題、分頁內的卡片、尚未產生的銀行帳單、提示）。 */
+    private String cards(String title, List<Entry> page, List<Statement> pending, boolean withOwner) {
         StringBuilder sb = new StringBuilder(title).append("\n");
         for (Entry e : page) sb.append("\n").append(card(e)).append("\n");
+        if (!pending.isEmpty()) {
+            sb.append("\n💳 <b>銀行帳單（尚未產生）</b>\n");
+            for (Statement s : pending) sb.append(pendingLine(s, withOwner)).append("\n");
+            sb.append("按「🧾 產生」就會加入未轉帳\n");
+        }
         return sb.append("\n👇 點選項目可以修改或標記轉帳").toString();
+    }
+
+    /** 　聯邦（2026/12）💰 <b>26,833</b> 元・12/17 結帳 */
+    private String pendingLine(Statement s, boolean withOwner) {
+        String who = withOwner ? Reply.escape(ledger.memberLabel(s.card().getChatId(), s.card().getOwnerId())) + " " : "";
+        String when = s.closed() ? "已結帳" : shortDate(s.card().statementDate(s.month())) + " 結帳";
+        return "　" + who + Reply.escape(s.card().getName()) + "（" + formatMonth(s.month().atDay(1)) + "）"
+                + "💰 <b>" + Amounts.format(s.total()) + "</b> 元・" + when;
+    }
+
+    /** 每期一顆「🧾 產生」按鈕；產生後回到同一個清單（u = 群組未轉帳、l = 個人未轉帳）。 */
+    private static void addPendingButtons(List<List<Button>> kb, List<Statement> pending, String back) {
+        for (Statement s : pending) {
+            String ym = s.month().format(DateTimeFormatter.ofPattern("yyyyMM"));
+            kb.add(List.of(btn("🧾 產生 " + s.card().getName() + " " + formatMonth(s.month().atDay(1)) + " 帳單 "
+                    + Amounts.format(s.total()), "bg:" + s.card().getId() + ":" + ym + ":" + back)));
+        }
     }
 
     /** 單筆的完整資訊（多行）。 */
@@ -157,10 +183,11 @@ public class Views {
     public Reply statusList(long chatId, boolean paid, int page) {
         List<Entry> items = ledger.listByStatus(chatId, paid);
         int otherCount = ledger.listByStatus(chatId, !paid).size();
+        List<Statement> pending = paid ? List.of() : bank.pendingStatements(chatId, null);
         List<List<Button>> kb = new ArrayList<>();
         kb.add(tabs(paid, items.size(), otherCount, "st:"));
 
-        if (items.isEmpty()) {
+        if (items.isEmpty() && pending.isEmpty()) {
             kb.add(List.of(home()));
             return Reply.withButtons(icon(paid) + " 目前沒有" + statusName(paid) + "的項目", kb);
         }
@@ -169,8 +196,9 @@ public class Views {
         List<Entry> shown = items.subList(p.from, p.to);
         for (Entry e : shown) kb.add(List.of(btn(buttonLabel(e), "e:" + e.getId())));
         addPager(kb, p, "st:" + code(paid) + ":");
+        addPendingButtons(kb, pending, "u");
         kb.add(List.of(btn("👥 查成員項目", "mem:0"), home()));
-        return Reply.htmlWithButtons(cards(listHeader(paid, items), shown), kb);
+        return Reply.htmlWithButtons(cards(listHeader(paid, items), shown, pending, true), kb);
     }
 
     public Reply members(long chatId, int page) {
@@ -195,10 +223,11 @@ public class Views {
         String who = ledger.memberLabel(chatId, ownerId);
         List<Entry> all = ledger.list(chatId, ownerId);
         List<Entry> items = all.stream().filter(e -> e.isPaid() == paid).toList();
+        List<Statement> pending = paid ? List.of() : bank.pendingStatements(chatId, ownerId);
         List<List<Button>> kb = new ArrayList<>();
         kb.add(tabs(paid, items.size(), all.size() - items.size(), "l:" + ownerId + ":"));
 
-        if (items.isEmpty()) {
+        if (items.isEmpty() && pending.isEmpty()) {
             kb.add(List.of(btn("➕ 記一筆", "ask:add"), home()));
             return Reply.withButtons("📭 " + who + " 沒有" + statusName(paid) + "的項目", kb);
         }
@@ -207,8 +236,9 @@ public class Views {
         List<Entry> shown = items.subList(p.from, p.to);
         for (Entry e : shown) kb.add(List.of(btn(buttonLabel(e), "e:" + e.getId())));
         addPager(kb, p, "l:" + ownerId + ":" + code(paid) + ":");
+        addPendingButtons(kb, pending, "l");
         kb.add(List.of(btn("👥 成員", "mem:0"), home()));
-        return Reply.htmlWithButtons(cards("📋 <b>" + Reply.escape(who) + "</b>\n" + listHeader(paid, items), shown), kb);
+        return Reply.htmlWithButtons(cards("📋 <b>" + Reply.escape(who) + "</b>\n" + listHeader(paid, items), shown, pending, false), kb);
     }
 
     public Reply entryDetail(long chatId, long entryId) {

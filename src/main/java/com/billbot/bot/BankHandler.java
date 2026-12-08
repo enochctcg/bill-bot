@@ -31,7 +31,7 @@ import static com.billbot.bot.Views.home;
  * <pre>
  * bk                       按的人自己的銀行卡
  * bc:{cardId}[:{yyyyMM}]   某張卡某期帳單（不填月份 = 目前這期）
- * bg:{cardId}:{yyyyMM}     產生 / 更新該期帳單
+ * bg:{cardId}:{yyyyMM}[:{u|l}]  產生 / 更新該期帳單；u / l 表示從群組 / 個人未轉帳清單按的，產生後回到清單
  * bi:{itemId}:{yyyyMM}     刪除分期 / 消費的確認；bix:... 確定刪除
  * bd:{cardId}              刪除銀行卡的確認；bdx:{cardId} 確定刪除
  * ba                       新增銀行卡：選銀行
@@ -85,7 +85,11 @@ public class BankHandler {
                 YearMonth m = month(p, 2);
                 BillResult r = bank.generateBill(chat, num(p, 1), ev.fromId(), m);
                 BankCard c = bank.card(chat, num(p, 1));
-                yield CallbackResult.edit(billToast(r), statement(c, m, null));
+                String back = p.length > 3 ? p[3] : "";
+                // 從未轉帳清單按的，產生後回到清單，就能看到這筆帳單
+                if (back.equals("u")) yield CallbackResult.edit(billToast(r), views.statusList(chat, false, 0));
+                if (back.equals("l")) yield CallbackResult.edit(billToast(r), views.ownerList(chat, c.getOwnerId(), false, 0));
+                yield CallbackResult.edit(billToast(r), statement(c, m, r.entry() == null ? null : addedHead(r.entry())));
             }
             case "bi" -> CallbackResult.edit(itemConfirm(chat, num(p, 1), month(p, 2)));
             case "bix" -> {
@@ -271,6 +275,7 @@ public class BankHandler {
             Entry e = s.bill().get();
             if (!e.isPaid() && e.getAmount().compareTo(s.total()) != 0) billRow.add(btn("🔄 更新帳單", "bg:" + c.getId() + ":" + ym));
             billRow.add(btn("🧾 查看帳單", "e:" + e.getId()));
+            if (!e.isPaid()) billRow.add(btn(Views.UNPAID + " 未轉帳清單", "l:" + c.getOwnerId() + ":u:0"));
         } else if (!s.isEmpty()) {
             billRow.add(btn("🧾 產生帳單", "bg:" + c.getId() + ":" + ym));
         }
@@ -398,6 +403,11 @@ public class BankHandler {
         }
         if (s.closed()) return "🔒 已結帳・尚未產生帳單";
         return "⏳ 未結帳（結帳後自動產生帳單）";
+    }
+
+    private String addedHead(Entry e) {
+        return "🧾 已加入未轉帳：" + e.getNote() + " " + Amounts.format(e.getAmount())
+                + "（期限 " + views.shortDate(e.getDueDate()) + "）";
     }
 
     private static String billToast(BillResult r) {

@@ -11,5 +11,7 @@ public interface BankCardRepository extends JpaRepository<BankCard, Long> {
 
     List<BankCard> findByDeletedFalse();
 
+    List<BankCard> findByChatIdAndDeletedFalseOrderByIdAsc(Long chatId);
+
     Optional<BankCard> findByIdAndChatIdAndDeletedFalse(Long id, Long chatId);
 }

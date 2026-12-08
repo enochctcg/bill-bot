@@ -157,6 +157,29 @@ public class BankService {
         return entries.findFirstByCardIdAndBillingMonthAndDeletedFalse(c.getId(), month.atDay(1));
     }
 
+    /**
+     * 還沒產生帳單、但已經有分期 / 消費的期數（給未轉帳清單顯示）：
+     * 每張卡看「目前這期」與「上一期（已結帳，且結帳日在設定這張卡之後）」。ownerId 為 null 表示群組所有人。
+     */
+    @Transactional(readOnly = true)
+    public List<Statement> pendingStatements(long chatId, Long ownerId) {
+        List<BankCard> list = ownerId == null
+                ? cards.findByChatIdAndDeletedFalseOrderByIdAsc(chatId)
+                : cardsOf(chatId, ownerId);
+        LocalDate today = today();
+        List<Statement> result = new java.util.ArrayList<>();
+        for (BankCard c : list) {
+            YearMonth open = c.openMonth(today);
+            for (YearMonth m : List.of(open.minusMonths(1), open)) {
+                if (m.isBefore(open) && createdAfterStatement(c, m)) continue;
+                Statement s = statement(c, m);
+                if (!s.isEmpty() && s.bill().isEmpty()) result.add(s);
+            }
+        }
+        result.sort(java.util.Comparator.comparing((Statement s) -> s.card().dueDate(s.month())));
+        return result;
+    }
+
     /** 手動產生 / 更新某期帳單（未結帳的月份也可以先產生）。 */
     public BillResult generateBill(long chatId, long cardId, long actorId, YearMonth month) {
         BankCard c = owned(chatId, cardId, actorId);
@@ -173,11 +196,15 @@ public class BankService {
         LocalDate today = today();
         for (BankCard c : cards.findByDeletedFalse()) {
             YearMonth last = c.openMonth(today).minusMonths(1);
-            // 卡片建立之前的月份不補產生
-            if (c.statementDate(last).isBefore(LocalDate.ofInstant(c.getCreatedAt(), clock.getZone()))) continue;
+            // 卡片建立之前就已結帳的月份不補產生
+            if (createdAfterStatement(c, last)) continue;
             if (bill(c, last).isEmpty() && syncBill(c, last, c.getOwnerId()).created()) created++;
         }
         return created;
+    }
+
+    private boolean createdAfterStatement(BankCard c, YearMonth month) {
+        return c.statementDate(month).isBefore(LocalDate.ofInstant(c.getCreatedAt(), clock.getZone()));
     }
 
     /** 帳單已存在且未轉帳時，依目前的分期 / 消費更新金額。 */
