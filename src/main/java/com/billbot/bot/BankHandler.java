@@ -48,7 +48,7 @@ public class BankHandler {
 
     static final String CARD_PROMPT = "💳 新增銀行卡";
     private static final Pattern INST_PROMPT = Pattern.compile("^💳 #(\\d+) (\\d{4})/(\\d{2}) 新增分期");
-    private static final Pattern CHARGE_PROMPT = Pattern.compile("^💳 #(\\d+) (\\d{4})/(\\d{2}) 新增消費");
+    private static final Pattern CHARGE_PROMPT = Pattern.compile("^💳 #(\\d+) (\\d{4})/(\\d{2}) (新增消費|記總帳)");
     private static final Pattern INTEGER = Pattern.compile("\\d{1,3}");
 
     /** 新增銀行卡時的預設銀行按鈕。 */
@@ -164,9 +164,9 @@ public class BankHandler {
             case "chg" -> {
                 BankCard c = bank.card(ev.chatId(), num(p, 2));
                 String m = MONTH.format(month(p, 3));
-                yield Reply.prompt("💳 #" + c.getId() + " " + m + " 新增消費\n" + who
-                        + c.getName() + " " + m + " 帳單：請「回覆這則訊息」輸入：金額 項目\n"
-                        + "例：3500 全聯", "3500 全聯", selective);
+                yield Reply.prompt("💳 #" + c.getId() + " " + m + " 記總帳\n" + who
+                        + c.getName() + " " + m + " 帳單：請「回覆這則訊息」輸入本期總帳金額（可加說明）\n"
+                        + "例：32000 或 32000 帳單總額", "32000", selective);
             }
             default -> throw new BotException("這個按鈕已失效，請重新開啟 /menu");
         };
@@ -211,7 +211,7 @@ public class BankHandler {
             CardItem item = bank.addCharge(chat, Long.parseLong(m.group(1)), user,
                     parts.length > 1 ? parts[1] : null, Amounts.parsePositive(parts[0]), month);
             BankCard c = bank.card(chat, item.getCardId());
-            return Optional.of(statement(c, month, "✅ 已新增消費：" + itemLabel(item, month)));
+            return Optional.of(statement(c, month, "✅ 已記總帳：" + itemLabel(item, month)));
         }
         return Optional.empty();
     }
@@ -225,7 +225,7 @@ public class BankHandler {
         List<List<Button>> kb = new ArrayList<>();
         StringBuilder sb = new StringBuilder("💳 " + who + " 的銀行卡\n");
         if (cards.isEmpty()) {
-            sb.append("\n還沒有設定銀行卡，按「➕ 新增銀行卡」開始。\n設定好結帳日與繳費期限後，就能記錄分期與每月新增的消費，結帳後自動產生帳單。");
+            sb.append("\n還沒有設定銀行卡，按「➕ 新增銀行卡」開始。\n設定好結帳日與繳費期限後，就能記錄每期總帳與分期，結帳後自動產生帳單。");
         }
         for (BankCard c : cards) {
             YearMonth open = openMonth(c);
@@ -250,24 +250,23 @@ public class BankHandler {
                 .append("・繳費期限 ").append(views.shortDate(c.dueDate(month))).append("\n")
                 .append("狀態：").append(status(s)).append("\n");
 
-        if (s.isEmpty()) {
-            sb.append("\n這期還沒有分期或新增消費");
+        if (!s.hasCharges()) {
+            sb.append("\n🧾 本期總帳：尚未記錄\n");
         } else {
-            if (!s.installments().isEmpty()) {
-                sb.append("\n📦 分期\n");
-                for (CardItem i : s.installments()) sb.append("• ").append(itemLabel(i, month)).append("\n");
-            }
-            if (!s.charges().isEmpty()) {
-                sb.append("\n🛒 本期新增\n");
-                for (CardItem i : s.charges()) sb.append("• ").append(itemLabel(i, month)).append("\n");
-            }
-            sb.append("──────────\n合計：").append(Amounts.format(s.total()));
+            sb.append("\n🧾 本期總帳\n");
+            for (CardItem i : s.charges()) sb.append("• ").append(itemLabel(i, month)).append("\n");
+            sb.append("──────────\n合計：").append(Amounts.format(s.total())).append("\n");
+        }
+        if (!s.installments().isEmpty()) {
+            sb.append("\n📦 分期（參考，不計入合計）\n");
+            for (CardItem i : s.installments()) sb.append("• ").append(itemLabel(i, month)).append("\n");
+            sb.append("分期小計：").append(Amounts.format(s.installmentTotal()));
         }
 
         List<List<Button>> kb = new ArrayList<>();
         for (CardItem i : s.installments()) kb.add(List.of(btn("🗑 " + shortLabel(i), "bi:" + i.getId() + ":" + ym)));
         for (CardItem i : s.charges()) kb.add(List.of(btn("🗑 " + shortLabel(i), "bi:" + i.getId() + ":" + ym)));
-        kb.add(List.of(btn("➕ 分期", "ask:inst:" + c.getId() + ":" + ym), btn("➕ 本期新增", "ask:chg:" + c.getId() + ":" + ym)));
+        kb.add(List.of(btn("➕ 本期總帳", "ask:chg:" + c.getId() + ":" + ym), btn("➕ 分期", "ask:inst:" + c.getId() + ":" + ym)));
         kb.add(List.of(btn("◀️ " + MONTH.format(month.minusMonths(1)), "bc:" + c.getId() + ":" + YYYYMM.format(month.minusMonths(1))),
                 btn(MONTH.format(month.plusMonths(1)) + " ▶️", "bc:" + c.getId() + ":" + YYYYMM.format(month.plusMonths(1)))));
         List<Button> billRow = new ArrayList<>();
@@ -276,7 +275,7 @@ public class BankHandler {
             if (!e.isPaid() && e.getAmount().compareTo(s.total()) != 0) billRow.add(btn("🔄 更新帳單", "bg:" + c.getId() + ":" + ym));
             billRow.add(btn("🧾 查看帳單", "e:" + e.getId()));
             if (!e.isPaid()) billRow.add(btn(Views.UNPAID + " 未轉帳清單", "l:" + c.getOwnerId() + ":u:0"));
-        } else if (!s.isEmpty()) {
+        } else if (s.hasCharges()) {
             billRow.add(btn("🧾 產生帳單", "bg:" + c.getId() + ":" + ym));
         }
         if (!billRow.isEmpty()) kb.add(billRow);
@@ -386,8 +385,8 @@ public class BankHandler {
     private Reply itemConfirm(long chatId, long itemId, YearMonth month) {
         CardItem i = bank.item(chatId, itemId);
         String what = i.isInstallment()
-                ? "分期「" + itemLabel(i, month) + "」？\n（整筆分期都會刪除，已結帳但未轉帳的帳單金額會跟著更新）"
-                : "消費「" + itemLabel(i, month) + "」？";
+                ? "分期「" + itemLabel(i, month) + "」？\n（整筆分期都會刪除，不影響帳單金額）"
+                : "總帳「" + itemLabel(i, month) + "」？\n（已產生且未轉帳的帳單金額會跟著更新）";
         String ym = YYYYMM.format(month);
         return Reply.withButtons("確定要刪除" + what,
                 List.of(List.of(btn("🗑 確定刪除", "bix:" + itemId + ":" + ym), btn("取消", "bc:" + i.getCardId() + ":" + ym))));
@@ -419,14 +418,14 @@ public class BankHandler {
 
     /** iPhone　2,000（第 3/12 期） / 全聯　3,500 */
     static String itemLabel(CardItem i, YearMonth month) {
-        String note = i.getNote() == null ? (i.isInstallment() ? "分期" : "消費") : i.getNote();
+        String note = i.getNote() == null ? (i.isInstallment() ? "分期" : "總帳") : i.getNote();
         String label = note + "　" + Amounts.format(i.getAmount());
         if (i.isInstallment()) label += "（第 " + i.periodIn(month) + "/" + i.getTotalPeriods() + " 期）";
         return label;
     }
 
     private static String shortLabel(CardItem i) {
-        String note = i.getNote() == null ? (i.isInstallment() ? "分期" : "消費") : i.getNote();
+        String note = i.getNote() == null ? (i.isInstallment() ? "分期" : "總帳") : i.getNote();
         String label = note + "　" + Amounts.format(i.getAmount()) + (i.isInstallment() ? " ×" + i.getTotalPeriods() : "");
         return label.length() > 36 ? label.substring(0, 36) + "…" : label;
     }

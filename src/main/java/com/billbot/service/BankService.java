@@ -14,8 +14,9 @@ import java.util.Optional;
 /**
  * 銀行卡帳單：每人設定自己的銀行卡（結帳日、繳費期限），記錄分期與每期新增消費。
  *
- * <p>某期結帳後，該期的「分期 + 新增消費」會合成一筆項目（例：中信卡費）放進未轉帳清單，
- * 期限依該卡的繳費期限。之後若再修改該期的分期 / 消費，未轉帳的帳單金額會跟著更新。
+ * <p>帳單只記「本期總帳」：某期結帳後，該期記的總帳金額會合成一筆項目（例：中信卡費）放進未轉帳清單，
+ * 期限依該卡的繳費期限；之後再修改該期總帳，未轉帳的帳單金額會跟著更新。
+ * 分期只做參考（每期金額、第幾期），不計入合計（銀行的總帳本來就已包含分期）。
  */
 @Service
 @Transactional
@@ -25,11 +26,18 @@ public class BankService {
     private static final int MAX_NAME = 50;
     private static final int MAX_NOTE = 200;
 
-    /** 某期帳單的內容。 */
+    /**
+     * 某期帳單的內容。total 只算本期總帳（charges），分期另計在 installmentTotal，不計入合計。
+     */
     public record Statement(BankCard card, YearMonth month, List<CardItem> installments, List<CardItem> charges,
-                            BigDecimal total, Optional<Entry> bill, boolean closed) {
+                            BigDecimal total, BigDecimal installmentTotal, Optional<Entry> bill, boolean closed) {
         public boolean isEmpty() {
             return installments.isEmpty() && charges.isEmpty();
+        }
+
+        /** 有記本期總帳，才會產生帳單。 */
+        public boolean hasCharges() {
+            return !charges.isEmpty();
         }
     }
 
@@ -106,13 +114,9 @@ public class BankService {
         if (currentPeriod < 1 || currentPeriod > totalPeriods) {
             throw new BotException("目前期數要在 1 ~ " + totalPeriods + " 之間");
         }
-        CardItem item = items.save(CardItem.installment(c.getId(), cleanNote(note), perPeriod, totalPeriods,
+        // 分期只做參考，不影響帳單金額
+        return items.save(CardItem.installment(c.getId(), cleanNote(note), perPeriod, totalPeriods,
                 currentPeriod, month, actorId));
-        // 已結帳的月份若已有帳單，跟著更新
-        for (YearMonth m = item.getStartMonth(); !m.isAfter(item.getLastMonth()); m = m.plusMonths(1)) {
-            refreshExistingBill(c, m, actorId);
-        }
-        return item;
     }
 
     public CardItem addCharge(long chatId, long cardId, long actorId, String note, BigDecimal amount, YearMonth month) {
@@ -134,9 +138,7 @@ public class BankService {
         CardItem item = item(chatId, itemId);
         BankCard c = owned(chatId, item.getCardId(), actorId);
         item.markDeleted();
-        for (YearMonth m = item.getStartMonth(); !m.isAfter(item.getLastMonth()); m = m.plusMonths(1)) {
-            refreshExistingBill(c, m, actorId);
-        }
+        if (!item.isInstallment()) refreshExistingBill(c, item.getStartMonth(), actorId);
         return item;
     }
 
@@ -148,8 +150,8 @@ public class BankService {
                 .filter(i -> i.appliesTo(month)).toList();
         List<CardItem> installments = active.stream().filter(CardItem::isInstallment).toList();
         List<CardItem> charges = active.stream().filter(i -> !i.isInstallment()).toList();
-        BigDecimal total = active.stream().map(CardItem::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
-        return new Statement(c, month, installments, charges, total, bill(c, month), c.isClosed(month, today()));
+        return new Statement(c, month, installments, charges, sum(charges), sum(installments),
+                bill(c, month), c.isClosed(month, today()));
     }
 
     @Transactional(readOnly = true)
@@ -158,7 +160,7 @@ public class BankService {
     }
 
     /**
-     * 還沒產生帳單、但已經有分期 / 消費的期數（給未轉帳清單顯示）：
+     * 還沒產生帳單、但已經記了本期總帳的期數（給未轉帳清單顯示）：
      * 每張卡看「目前這期」與「上一期（已結帳，且結帳日在設定這張卡之後）」。ownerId 為 null 表示群組所有人。
      */
     @Transactional(readOnly = true)
@@ -173,7 +175,7 @@ public class BankService {
             for (YearMonth m : List.of(open.minusMonths(1), open)) {
                 if (m.isBefore(open) && createdAfterStatement(c, m)) continue;
                 Statement s = statement(c, m);
-                if (!s.isEmpty() && s.bill().isEmpty()) result.add(s);
+                if (s.hasCharges() && s.bill().isEmpty()) result.add(s);
             }
         }
         result.sort(java.util.Comparator.comparing((Statement s) -> s.card().dueDate(s.month())));
@@ -207,7 +209,7 @@ public class BankService {
         return c.statementDate(month).isBefore(LocalDate.ofInstant(c.getCreatedAt(), clock.getZone()));
     }
 
-    /** 帳單已存在且未轉帳時，依目前的分期 / 消費更新金額。 */
+    /** 帳單已存在且未轉帳時，依目前的本期總帳更新金額。 */
     private void refreshExistingBill(BankCard c, YearMonth month, long actorId) {
         bill(c, month).filter(e -> !e.isPaid()).ifPresent(e -> syncBill(c, month, actorId));
     }
@@ -216,7 +218,7 @@ public class BankService {
         Statement s = statement(c, month);
         Optional<Entry> existing = s.bill();
         if (existing.isEmpty()) {
-            if (s.isEmpty()) return new BillResult(null, false, null);
+            if (!s.hasCharges()) return new BillResult(null, false, null);
             Entry e = ledger.add(c.getChatId(), c.getOwnerId(), s.total(), c.billNote(), actorId,
                     month.atDay(1), c.dueDate(month));
             e.linkCard(c.getId());
@@ -224,7 +226,7 @@ public class BankService {
         }
         Entry e = existing.get();
         BigDecimal before = e.getAmount();
-        if (s.isEmpty()) {
+        if (!s.hasCharges()) {
             ledger.delete(c.getChatId(), e.getId(), actorId);
             return new BillResult(null, false, before);
         }
@@ -247,6 +249,10 @@ public class BankService {
             throw new BotException("結帳日和繳費期限要是 1 ~ 31 號");
         }
         if (statementDay == dueDay) throw new BotException("結帳日和繳費期限不能是同一天");
+    }
+
+    private static BigDecimal sum(List<CardItem> list) {
+        return list.stream().map(CardItem::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
     private static String cleanNote(String note) {
