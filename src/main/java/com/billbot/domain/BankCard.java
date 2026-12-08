@@ -38,6 +38,10 @@ public class BankCard {
     @Column(nullable = false)
     private boolean deleted = false;
 
+    /** 公開：群組其他成員也能查看這張卡的帳單明細；不公開：只有本人。 */
+    @Column(nullable = false)
+    private boolean publicCard = true;
+
     @Column(nullable = false)
     private Instant createdAt;
 
@@ -61,6 +65,16 @@ public class BankCard {
     public int getDueDay() { return dueDay; }
     public boolean isDeleted() { return deleted; }
     public Instant getCreatedAt() { return createdAt; }
+    public boolean isPublicCard() { return publicCard; }
+
+    public void setPublicCard(boolean publicCard) {
+        this.publicCard = publicCard;
+    }
+
+    /** viewerId 能不能看這張卡的明細。 */
+    public boolean viewableBy(long viewerId) {
+        return publicCard || ownerId == viewerId;
+    }
 
     public void setDays(int statementDay, int dueDay) {
         this.statementDay = statementDay;

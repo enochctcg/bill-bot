@@ -96,6 +96,28 @@ public class BankService {
         return c;
     }
 
+    public BankCard setPublic(long chatId, long cardId, long actorId, boolean publicCard) {
+        BankCard c = owned(chatId, cardId, actorId);
+        c.setPublicCard(publicCard);
+        return c;
+    }
+
+    /** 只有本人能操作的畫面（修改日期、刪除確認、新增提示）先檢查。 */
+    @Transactional(readOnly = true)
+    public BankCard ownedCard(long chatId, long cardId, long actorId) {
+        return owned(chatId, cardId, actorId);
+    }
+
+    /** 查看卡片明細：不公開的卡只有本人能看。 */
+    @Transactional(readOnly = true)
+    public BankCard viewable(long chatId, long cardId, long viewerId) {
+        BankCard c = card(chatId, cardId);
+        if (!c.viewableBy(viewerId)) {
+            throw new BotException("這是 " + ledger.memberLabel(chatId, c.getOwnerId()) + " 不公開的銀行卡，只有本人可以查看");
+        }
+        return c;
+    }
+
     public BankCard deleteCard(long chatId, long cardId, long actorId) {
         BankCard c = owned(chatId, cardId, actorId);
         c.markDeleted();
@@ -160,23 +182,27 @@ public class BankService {
     }
 
     /**
-     * 還沒產生帳單、但已經記了本期總帳的期數（給未轉帳清單顯示）：
-     * 每張卡看「目前這期」與「上一期（已結帳，且結帳日在設定這張卡之後）」。ownerId 為 null 表示群組所有人。
+     * 給未轉帳清單顯示的銀行帳單提醒（都是還沒產生帳單的期數）：
+     * <ul>
+     *   <li>目前這期（還沒出帳）：有記總帳或有分期就提醒</li>
+     *   <li>上一期（已結帳，且結帳日在設定這張卡之後）：有記總帳才提醒</li>
+     * </ul>
+     * ownerId 為 null 表示群組所有人；不公開的卡只有 viewerId 是本人時才列出。
      */
     @Transactional(readOnly = true)
-    public List<Statement> pendingStatements(long chatId, Long ownerId) {
+    public List<Statement> pendingStatements(long chatId, Long ownerId, long viewerId) {
         List<BankCard> list = ownerId == null
                 ? cards.findByChatIdAndDeletedFalseOrderByIdAsc(chatId)
                 : cardsOf(chatId, ownerId);
         LocalDate today = today();
         List<Statement> result = new java.util.ArrayList<>();
         for (BankCard c : list) {
+            if (!c.viewableBy(viewerId)) continue;
             YearMonth open = c.openMonth(today);
-            for (YearMonth m : List.of(open.minusMonths(1), open)) {
-                if (m.isBefore(open) && createdAfterStatement(c, m)) continue;
-                Statement s = statement(c, m);
-                if (s.hasCharges() && s.bill().isEmpty()) result.add(s);
-            }
+            Statement last = statement(c, open.minusMonths(1));
+            if (!createdAfterStatement(c, last.month()) && last.hasCharges() && last.bill().isEmpty()) result.add(last);
+            Statement current = statement(c, open);
+            if (current.bill().isEmpty() && (current.hasCharges() || !current.installments().isEmpty())) result.add(current);
         }
         result.sort(java.util.Comparator.comparing((Statement s) -> s.card().dueDate(s.month())));
         return result;

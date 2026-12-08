@@ -86,18 +86,22 @@ class BillBotFlowTest {
         // 自己沒有項目
         assertThat(say(GROUP, BOB, "/list")).contains("Bob 沒有未轉帳的項目");
 
-        // B 對 A 的項目做增減
-        assertThat(say(GROUP, BOB, "/edit " + id + " +200")).contains("已修改 #" + id + "：1,000 → 1,200", "修改者：Bob", "金額：1,200");
-        assertThat(say(GROUP, BOB, "/edit #" + id + " -50")).contains("1,200 → 1,150");
-        assertThat(say(GROUP, BOB, "/edit " + id + " =800")).contains("1,150 → 800");
+        // B 只能查看，不能編輯 A 的項目
+        assertThat(say(GROUP, BOB, "/edit " + id + " +200")).contains("這是 Alice 的項目，只有本人可以編輯");
+        assertThat(say(GROUP, BOB, "/del " + id)).contains("只有本人可以編輯");
+
+        // A 自己增減
+        assertThat(say(GROUP, ALICE, "/edit " + id + " +200")).contains("已修改 #" + id + "：1,000 → 1,200", "修改者：Alice", "金額：1,200");
+        assertThat(say(GROUP, ALICE, "/edit #" + id + " -50")).contains("1,200 → 1,150");
+        assertThat(say(GROUP, ALICE, "/edit " + id + " =800")).contains("1,150 → 800");
         assertThat(say(GROUP, BOB, "/total @alice")).contains("Alice 合計", "❌ 未轉帳：1,050", "✅ 已轉帳：0");
 
         String history = say(GROUP, ALICE, "/history " + id);
-        assertThat(history).contains("Alice　新增 1,000", "Bob　1,000 → 1,200", "Bob　1,200 → 1,150", "Bob　1,150 → 800");
+        assertThat(history).contains("Alice　新增 1,000", "Alice　1,000 → 1,200", "Alice　1,200 → 1,150", "Alice　1,150 → 800");
 
-        assertThat(say(GROUP, BOB, "/del " + id)).contains("已刪除 #" + id);
+        assertThat(say(GROUP, ALICE, "/del " + id)).contains("已刪除 #" + id);
         assertThat(say(GROUP, BOB, "/total @alice")).contains("❌ 未轉帳：250");
-        assertThat(say(GROUP, BOB, "/edit " + id + " +1")).contains("找不到");
+        assertThat(say(GROUP, ALICE, "/edit " + id + " +1")).contains("找不到");
     }
 
     @Test
@@ -128,7 +132,7 @@ class BillBotFlowTest {
     void rejectsNegativeResultAndBadInput() {
         say(GROUP, ALICE, "/add 100");
         long id = lastEntryId();
-        assertThat(say(GROUP, BOB, "/edit " + id + " -500")).contains("負數").contains("已取消");
+        assertThat(say(GROUP, ALICE, "/edit " + id + " -500")).contains("負數").contains("已取消");
         assertThat(say(GROUP, BOB, "/total @alice")).contains("100");
         assertThat(say(GROUP, ALICE, "/add abc")).startsWith("⚠️");
         assertThat(say(GROUP, ALICE, "/add")).contains("請選擇月份"); // 不帶參數 = 引導流程

@@ -115,22 +115,39 @@ class ButtonFlowTest {
 
         Reply detail = press(BOB, "e:" + id).edit();
         assertThat(detail.text()).contains("#" + id, "提交人：Alice", "項目：午餐", "金額：1,000", "已轉帳：❌", "變更時間：");
-        assertThat(data(detail)).contains("pay:" + id + ":1", "a:" + id + ":+100", "a:" + id + ":-1000", "ask:adj:" + id, "ask:set:" + id,
-                "h:" + id, "d:" + id, "l:" + ALICE + ":u:0");
+        // 詳情只留：轉帳、編輯、返回、首頁
+        assertThat(data(detail)).containsExactly("pay:" + id + ":1", "ed:" + id, "l:" + ALICE + ":u:0", "menu");
+        assertThat(detail.keyboard().get(2).get(1).text()).isEqualTo("🏠 首頁");
 
-        CallbackResult plus = press(BOB, "a:" + id + ":+500");
+        // Bob 不能編輯 Alice 的項目
+        CallbackResult bobEdit = press(BOB, "ed:" + id);
+        assertThat(bobEdit.alert()).isTrue();
+        assertThat(bobEdit.toast()).contains("只有本人可以編輯");
+        assertThat(press(BOB, "a:" + id + ":+500").alert()).isTrue();
+        assertThat(press(BOB, "d:" + id).alert()).isTrue();
+        assertThat(press(BOB, "ask:adj:" + id).alert()).isTrue();
+
+        // Alice 按「編輯」才展開編輯按鈕
+        Reply editing = press(ALICE, "ed:" + id).edit();
+        assertThat(editing.text()).startsWith("✏️ 編輯 #" + id);
+        assertThat(data(editing)).contains("a:" + id + ":+100", "a:" + id + ":-1000", "ask:adj:" + id, "ask:set:" + id,
+                "h:" + id, "d:" + id, "e:" + id).doesNotContain("pay:" + id + ":1");
+
+        CallbackResult plus = press(ALICE, "a:" + id + ":+500");
         assertThat(plus.toast()).contains("1,000 → 1,500");
-        assertThat(plus.edit().text()).contains("金額：1,500");
+        assertThat(plus.edit().text()).startsWith("✏️ 編輯").contains("金額：1,500"); // 留在編輯畫面
 
-        CallbackResult minus = press(BOB, "a:" + id + ":-1000");
+        CallbackResult minus = press(ALICE, "a:" + id + ":-1000");
         assertThat(minus.edit().text()).contains("金額：500");
 
-        CallbackResult tooMuch = press(BOB, "a:" + id + ":-1000");
+        CallbackResult tooMuch = press(ALICE, "a:" + id + ":-1000");
         assertThat(tooMuch.alert()).isTrue();
         assertThat(tooMuch.toast()).contains("負數");
         assertThat(tooMuch.edit()).isNull();
 
-        assertThat(press(BOB, "h:" + id).edit().text()).contains("Alice　新增 1,000", "Bob　1,000 → 1,500", "Bob　1,500 → 500");
+        assertThat(press(BOB, "h:" + id).edit().text()).contains("Alice　新增 1,000", "Alice　1,000 → 1,500", "Alice　1,500 → 500");
+        // 「完成」回到精簡的詳情
+        assertThat(data(press(ALICE, "e:" + id).edit())).containsExactly("pay:" + id + ":1", "ed:" + id, "l:" + ALICE + ":u:0", "menu");
     }
 
     @Test
@@ -177,14 +194,16 @@ class ButtonFlowTest {
         say(ALICE, "/add 1000");
         long id = lastEntryId();
 
-        Reply adjPrompt = press(BOB, "ask:adj:" + id).send();
+        Reply adjPrompt = press(ALICE, "ask:adj:" + id).send();
         assertThat(adjPrompt.text()).contains("#" + id, "目前金額 1,000");
-        assertThat(reply(BOB, "+250", adjPrompt.text()).text()).contains("1,000 → 1,250", "修改者：Bob");
-        assertThat(reply(BOB, "250", adjPrompt.text()).text()).contains("⚠️", "+金額 或 -金額");
-        assertThat(reply(BOB, "-50", adjPrompt.text()).text()).contains("1,250 → 1,200");
+        assertThat(reply(ALICE, "+250", adjPrompt.text()).text()).contains("1,000 → 1,250", "修改者：Alice");
+        assertThat(reply(ALICE, "250", adjPrompt.text()).text()).contains("⚠️", "+金額 或 -金額");
+        assertThat(reply(ALICE, "-50", adjPrompt.text()).text()).contains("1,250 → 1,200");
+        // 別人回覆同一則提示也會被擋
+        assertThat(reply(BOB, "+1", adjPrompt.text()).text()).contains("只有本人可以編輯");
 
-        Reply setPrompt = press(BOB, "ask:set:" + id).send();
-        Reply set = reply(BOB, "1500", setPrompt.text());
+        Reply setPrompt = press(ALICE, "ask:set:" + id).send();
+        Reply set = reply(ALICE, "1500", setPrompt.text());
         assertThat(set.text()).contains("1,200 → 1,500");
         assertThat(data(set)).contains("a:" + id + ":+100"); // 結果附上同一筆的操作按鈕
     }
@@ -194,11 +213,12 @@ class ButtonFlowTest {
         say(ALICE, "/add 1000");
         long id = lastEntryId();
 
-        Reply confirm = press(BOB, "d:" + id).edit();
-        assertThat(data(confirm)).containsExactly("dc:" + id, "e:" + id);
+        Reply confirm = press(ALICE, "d:" + id).edit();
+        assertThat(data(confirm)).containsExactly("dc:" + id, "ed:" + id);
         assertThat(entries.findById(id).orElseThrow().isDeleted()).isFalse();
 
-        CallbackResult done = press(BOB, "dc:" + id);
+        assertThat(press(BOB, "dc:" + id).alert()).isTrue();
+        CallbackResult done = press(ALICE, "dc:" + id);
         assertThat(done.edit().text()).contains("已刪除 #" + id);
         assertThat(entries.findById(id).orElseThrow().isDeleted()).isTrue();
 

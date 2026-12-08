@@ -95,7 +95,7 @@ public class CommandHandler {
                 case "add" -> args.isEmpty() ? wizard.start(msg.chatId(), msg.fromId()) : add(msg, args);
                 case "start", "menu" -> views.menu();
                 case "help" -> Reply.withButtons(HELP, List.of(List.of(home())));
-                case "list" -> views.ownerList(msg.chatId(), resolveTarget(msg, args), false, 0);
+                case "list" -> views.ownerList(msg.chatId(), resolveTarget(msg, args), msg.fromId(), false, 0);
                 case "total" -> total(msg, args);
                 case "all" -> views.summary(msg.chatId());
                 case "card", "bank" -> bank.cards(msg.chatId(), msg.fromId());
@@ -166,7 +166,7 @@ public class CommandHandler {
         LedgerService.AdjustResult r = ledger.adjust(msg.chatId(), id, adj, msg.fromId());
         String head = "✏️ 已修改 #" + id + "：" + Amounts.format(r.before()) + " → " + Amounts.format(r.after())
                 + "\n修改者：" + ledger.memberLabel(msg.chatId(), msg.fromId());
-        return Reply.withButtons(head + "\n\n" + views.block(r.entry()), views.entryKeyboard(r.entry()));
+        return Reply.withButtons(head + "\n\n" + views.block(r.entry()), views.editKeyboard(r.entry()));
     }
 
     /** 決定要查誰：有 @username 就用它，否則看是否回覆別人的訊息，都沒有就是自己。 */

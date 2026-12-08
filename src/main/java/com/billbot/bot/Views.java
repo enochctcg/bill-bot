@@ -123,27 +123,48 @@ public class Views {
         StringBuilder sb = new StringBuilder(title).append("\n");
         for (Entry e : page) sb.append("\n").append(card(e)).append("\n");
         if (!pending.isEmpty()) {
-            sb.append("\n💳 <b>銀行帳單（尚未產生）</b>\n");
+            sb.append("\n💳 <b>銀行帳單提醒（尚未產生帳單）</b>\n");
             for (Statement s : pending) sb.append(pendingLine(s, withOwner)).append("\n");
-            sb.append("按「🧾 產生」就會加入未轉帳\n");
+            if (pending.stream().anyMatch(Statement::hasCharges)) sb.append("按「🧾 產生」就會加入未轉帳\n");
         }
         return sb.append("\n👇 點選項目可以修改或標記轉帳").toString();
     }
 
-    /** 　聯邦（2026/12）💰 <b>26,833</b> 元・12/17 結帳 */
+    /**
+     * <pre>
+     * 　聯邦（2026/12）💰 <b>41,500</b> 元・12/17 結帳      ← 已記總帳
+     * 　聯邦（2026/12）未出帳・12/17 結帳                    ← 只有分期
+     * 　　📦 Dior包包 14,833（第 2/6 期）
+     * </pre>
+     */
     private String pendingLine(Statement s, boolean withOwner) {
         String who = withOwner ? Reply.escape(ledger.memberLabel(s.card().getChatId(), s.card().getOwnerId())) + " " : "";
         String when = s.closed() ? "已結帳" : shortDate(s.card().statementDate(s.month())) + " 結帳";
-        return "　" + who + Reply.escape(s.card().getName()) + "（" + formatMonth(s.month().atDay(1)) + "）"
-                + "💰 <b>" + Amounts.format(s.total()) + "</b> 元・" + when;
+        StringBuilder sb = new StringBuilder("　" + who + Reply.escape(s.card().getName())
+                + "（" + formatMonth(s.month().atDay(1)) + "）");
+        sb.append(s.hasCharges() ? "💰 <b>" + Amounts.format(s.total()) + "</b> 元・" + when : "未出帳・" + when);
+        for (var i : s.installments()) {
+            sb.append("\n　　📦 ").append(Reply.escape(i.getNote() == null ? "分期" : i.getNote())).append(" ")
+                    .append(Amounts.format(i.getAmount()))
+                    .append("（第 ").append(i.periodIn(s.month())).append("/").append(i.getTotalPeriods()).append(" 期）");
+        }
+        if (s.installments().size() > 1) {
+            sb.append("\n　　分期小計 ").append(Amounts.format(s.installmentTotal()));
+        }
+        return sb.toString();
     }
 
-    /** 每期一顆「🧾 產生」按鈕；產生後回到同一個清單（u = 群組未轉帳、l = 個人未轉帳）。 */
+    /**
+     * 有記總帳的期數一顆「🧾 產生」按鈕，產生後回到同一個清單（u = 群組未轉帳、l = 個人未轉帳）；
+     * 只有分期的期數則是「💳 查看」，可以進去記總帳。
+     */
     private static void addPendingButtons(List<List<Button>> kb, List<Statement> pending, String back) {
         for (Statement s : pending) {
             String ym = s.month().format(DateTimeFormatter.ofPattern("yyyyMM"));
-            kb.add(List.of(btn("🧾 產生 " + s.card().getName() + " " + formatMonth(s.month().atDay(1)) + " 帳單 "
-                    + Amounts.format(s.total()), "bg:" + s.card().getId() + ":" + ym + ":" + back)));
+            String name = s.card().getName() + " " + formatMonth(s.month().atDay(1));
+            kb.add(List.of(s.hasCharges()
+                    ? btn("🧾 產生 " + name + " 帳單 " + Amounts.format(s.total()), "bg:" + s.card().getId() + ":" + ym + ":" + back)
+                    : btn("💳 查看 " + name + " 分期", "bc:" + s.card().getId() + ":" + ym)));
         }
     }
 
@@ -180,10 +201,10 @@ public class Views {
     }
 
     /** 群組中所有某種轉帳狀態的項目。 */
-    public Reply statusList(long chatId, boolean paid, int page) {
+    public Reply statusList(long chatId, long viewerId, boolean paid, int page) {
         List<Entry> items = ledger.listByStatus(chatId, paid);
         int otherCount = ledger.listByStatus(chatId, !paid).size();
-        List<Statement> pending = paid ? List.of() : bank.pendingStatements(chatId, null);
+        List<Statement> pending = paid ? List.of() : bank.pendingStatements(chatId, null, viewerId);
         List<List<Button>> kb = new ArrayList<>();
         kb.add(tabs(paid, items.size(), otherCount, "st:"));
 
@@ -219,11 +240,11 @@ public class Views {
     }
 
     /** 某人某種轉帳狀態的項目。 */
-    public Reply ownerList(long chatId, long ownerId, boolean paid, int page) {
+    public Reply ownerList(long chatId, long ownerId, long viewerId, boolean paid, int page) {
         String who = ledger.memberLabel(chatId, ownerId);
         List<Entry> all = ledger.list(chatId, ownerId);
         List<Entry> items = all.stream().filter(e -> e.isPaid() == paid).toList();
-        List<Statement> pending = paid ? List.of() : bank.pendingStatements(chatId, ownerId);
+        List<Statement> pending = paid ? List.of() : bank.pendingStatements(chatId, ownerId, viewerId);
         List<List<Button>> kb = new ArrayList<>();
         kb.add(tabs(paid, items.size(), all.size() - items.size(), "l:" + ownerId + ":"));
 
@@ -249,8 +270,32 @@ public class Views {
         return Reply.withButtons("🧾 #" + e.getId() + "\n" + block(e), entryKeyboard(e));
     }
 
-    /** 項目的操作按鈕。 */
+    /** 編輯畫面（只有本人能打開，見 {@link LedgerService#findEditable}）。 */
+    public Reply editDetail(Entry e) {
+        return Reply.withButtons("✏️ 編輯 #" + e.getId() + "\n" + block(e), editKeyboard(e));
+    }
+
+    /** 項目詳情的按鈕（精簡）：轉帳狀態、帳單明細、編輯、返回、首頁。 */
     public List<List<Button>> entryKeyboard(Entry e) {
+        long id = e.getId();
+        Button payToggle = e.isPaid()
+                ? btn("↩️ 改回未轉帳 " + UNPAID, "pay:" + id + ":0")
+                : btn("標記已轉帳 " + PAID, "pay:" + id + ":1");
+        List<List<Button>> kb = new ArrayList<>();
+        kb.add(List.of(payToggle));
+        List<Button> row = new ArrayList<>();
+        if (e.getCardId() != null && e.getBillingMonth() != null) {
+            // 銀行卡自動產生的帳單：可以回去看該期明細
+            row.add(btn("💳 帳單明細", "bc:" + e.getCardId() + ":" + e.getBillingMonth().format(DateTimeFormatter.ofPattern("yyyyMM"))));
+        }
+        row.add(btn("✏️ 編輯", "ed:" + id));
+        kb.add(row);
+        kb.add(List.of(btn("⬅️ 返回清單", "l:" + e.getOwnerId() + ":" + code(e.isPaid()) + ":0"), home()));
+        return kb;
+    }
+
+    /** 編輯畫面的按鈕：快速增減、自訂增減、設定金額、修改紀錄、刪除。 */
+    public List<List<Button>> editKeyboard(Entry e) {
         long id = e.getId();
         List<Button> plus = new ArrayList<>();
         List<Button> minus = new ArrayList<>();
@@ -258,21 +303,12 @@ public class Views {
             plus.add(btn("+" + step, "a:" + id + ":+" + step));
             minus.add(btn("-" + step, "a:" + id + ":-" + step));
         }
-        Button payToggle = e.isPaid()
-                ? btn("↩️ 改回未轉帳 " + UNPAID, "pay:" + id + ":0")
-                : btn("標記已轉帳 " + PAID, "pay:" + id + ":1");
-        List<List<Button>> kb = new ArrayList<>(List.of(
-                List.of(payToggle),
+        return List.of(
                 plus,
                 minus,
                 List.of(btn("✏️ 自訂增減", "ask:adj:" + id), btn("🟰 設定金額", "ask:set:" + id)),
-                List.of(btn("🕘 修改紀錄", "h:" + id), btn("🗑 刪除", "d:" + id))));
-        if (e.getCardId() != null && e.getBillingMonth() != null) {
-            // 銀行卡自動產生的帳單：可以回去看分期 / 消費明細
-            kb.add(List.of(btn("💳 帳單明細", "bc:" + e.getCardId() + ":" + e.getBillingMonth().format(DateTimeFormatter.ofPattern("yyyyMM")))));
-        }
-        kb.add(List.of(btn("⬅️ 返回清單", "l:" + e.getOwnerId() + ":" + code(e.isPaid()) + ":0"), home()));
-        return kb;
+                List.of(btn("🕘 修改紀錄", "h:" + id), btn("🗑 刪除", "d:" + id)),
+                List.of(btn("✅ 完成", "e:" + id), home()));
     }
 
     public Reply history(long chatId, long entryId) {
@@ -288,7 +324,7 @@ public class Views {
     public Reply deleteConfirm(long chatId, long entryId) {
         Entry e = ledger.find(chatId, entryId);
         return Reply.withButtons("確定要刪除這筆嗎？\n" + block(e),
-                List.of(List.of(btn("🗑 確定刪除", "dc:" + entryId), btn("取消", "e:" + entryId))));
+                List.of(List.of(btn("🗑 確定刪除", "dc:" + entryId), btn("取消", "ed:" + entryId))));
     }
 
     public Reply deleted(Entry e) {
@@ -337,7 +373,7 @@ public class Views {
     }
 
     static Button home() {
-        return btn("🏠 選單", "menu");
+        return btn("🏠 首頁", "menu");
     }
 
     static Button view(long entryId) {

@@ -17,7 +17,8 @@ import org.springframework.stereotype.Component;
  * mem:{page}             成員清單
  * l:{owner}:{u|p}:{page} 某人的未轉帳 / 已轉帳項目（舊格式 l:{owner}:{page} 視為未轉帳）
  * pay:{id}:{1|0}         標記已轉帳 / 改回未轉帳
- * e:{id}            項目詳情
+ * e:{id}            項目詳情（精簡按鈕）
+ * ed:{id}           編輯畫面（只有本人）
  * a:{id}:{+/-n}     快速增減
  * h:{id}            修改紀錄
  * d:{id}            刪除確認；dc:{id} 確定刪除
@@ -51,21 +52,25 @@ public class CallbackHandler {
             return switch (p[0]) {
                 case "menu" -> CallbackResult.edit(views.menu());
                 case "w" -> wizard.handle(ev);
-                case "me" -> CallbackResult.edit(views.ownerList(chat, ev.fromId(), false, 0));
-                case "st" -> CallbackResult.edit(views.statusList(chat, paid(p, 1), (int) num(p, 2)));
+                case "me" -> CallbackResult.edit(views.ownerList(chat, ev.fromId(), ev.fromId(), false, 0));
+                case "st" -> CallbackResult.edit(views.statusList(chat, ev.fromId(), paid(p, 1), (int) num(p, 2)));
                 case "sum" -> CallbackResult.edit(views.summary(chat));
                 case "mem" -> CallbackResult.edit(views.members(chat, (int) num(p, 1)));
                 case "l" -> p.length == 3
-                        ? CallbackResult.edit(views.ownerList(chat, num(p, 1), false, (int) num(p, 2)))
-                        : CallbackResult.edit(views.ownerList(chat, num(p, 1), paid(p, 2), (int) num(p, 3)));
+                        ? CallbackResult.edit(views.ownerList(chat, num(p, 1), ev.fromId(), false, (int) num(p, 2)))
+                        : CallbackResult.edit(views.ownerList(chat, num(p, 1), ev.fromId(), paid(p, 2), (int) num(p, 3)));
                 case "pay" -> pay(ev, num(p, 1), num(p, 2) == 1);
                 case "e" -> CallbackResult.edit(views.entryDetail(chat, num(p, 1)));
+                case "ed" -> CallbackResult.edit(views.editDetail(ledger.findEditable(chat, num(p, 1), ev.fromId())));
                 case "h" -> CallbackResult.edit(views.history(chat, num(p, 1)));
-                case "d" -> CallbackResult.edit(views.deleteConfirm(chat, num(p, 1)));
+                case "d" -> {
+                    ledger.findEditable(chat, num(p, 1), ev.fromId());
+                    yield CallbackResult.edit(views.deleteConfirm(chat, num(p, 1)));
+                }
                 case "dc" -> CallbackResult.edit("已刪除", views.deleted(ledger.delete(chat, num(p, 1), ev.fromId())));
                 case "a" -> adjust(ev, num(p, 1), p.length > 2 ? p[2] : "");
                 case "ask" -> ask(ev, p);
-                case "bk", "bc", "bg", "bi", "bix", "bd", "bdx", "ba", "bb", "bsd", "bdd", "bcd", "bce", "bcf" -> bank.handle(ev, p);
+                case "bk", "bc", "bg", "bi", "bix", "bd", "bdx", "ba", "bb", "bsd", "bdd", "bcd", "bce", "bcf", "bv" -> bank.handle(ev, p);
                 case "noop" -> new CallbackResult(null, false, null, null);
                 default -> CallbackResult.error("這個按鈕已失效，請重新開啟 /menu");
             };
@@ -77,7 +82,7 @@ public class CallbackHandler {
     private CallbackResult adjust(CallbackEvent ev, long id, String expr) {
         LedgerService.AdjustResult r = ledger.adjust(ev.chatId(), id, Adjustment.parse(expr), ev.fromId());
         String toast = expr + " ✓　" + Amounts.format(r.before()) + " → " + Amounts.format(r.after());
-        return CallbackResult.edit(toast, views.entryDetail(r.entry()));
+        return CallbackResult.edit(toast, views.editDetail(r.entry()));
     }
 
     private CallbackResult pay(CallbackEvent ev, long id, boolean paid) {
@@ -90,8 +95,14 @@ public class CallbackHandler {
         String what = p.length > 1 ? p[1] : "";
         return switch (what) {
             case "add" -> CallbackResult.send(wizard.start(ev.chatId(), ev.fromId()));
-            case "adj" -> CallbackResult.send(views.adjustPrompt(ev.chatId(), num(p, 2), mention));
-            case "set" -> CallbackResult.send(views.setPrompt(ev.chatId(), num(p, 2), mention));
+            case "adj" -> {
+                ledger.findEditable(ev.chatId(), num(p, 2), ev.fromId());
+                yield CallbackResult.send(views.adjustPrompt(ev.chatId(), num(p, 2), mention));
+            }
+            case "set" -> {
+                ledger.findEditable(ev.chatId(), num(p, 2), ev.fromId());
+                yield CallbackResult.send(views.setPrompt(ev.chatId(), num(p, 2), mention));
+            }
             case "card", "inst", "chg" -> CallbackResult.send(bank.prompt(ev, p, mention));
             default -> CallbackResult.error("這個按鈕已失效，請重新開啟 /menu");
         };
