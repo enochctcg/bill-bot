@@ -229,13 +229,15 @@ class BankFlowTest {
 
         Reply home = say(ALICE, "/menu");
         assertThat(home.text()).startsWith("〔A1〕📒 <b>記帳首頁</b>").contains("💰 <b>剩餘應繳</b>",
-                MONTH.format(now.minusMonths(1)) + "　<b>25,000</b>", "📍 " + MONTH.format(now) + "　<b>19,000</b>",
-                MONTH.format(now.plusMonths(1)) + "　<b>0</b>", "還沒有信用卡").doesNotContain("9,999");
+                "上月 " + MONTH.format(now.minusMonths(1)) + "　<b>25,000</b>", "本月 " + MONTH.format(now) + "　<b>19,000</b>",
+                "下月 " + MONTH.format(now.plusMonths(1)) + "　<b>0</b>", "還沒有信用卡", "👇 按月份看剩餘明細")
+                .doesNotContain("9,999", "📍");
         // 不是 0 的月份才有明細按鈕
         String prevYm = YYYYMM.format(now.minusMonths(1)), nowYm = YYYYMM.format(now);
         assertThat(data(home)).containsExactly("rm:" + prevYm, "rm:" + nowYm, "ov", "cfg", "ask:add");
-        assertThat(home.keyboard().get(0).get(0).text()).isEqualTo("💰 " + MONTH.format(now.minusMonths(1)) + " 剩餘明細　25,000");
-        assertThat(home.keyboard().get(3).get(0).text()).isEqualTo("➕ 新增單筆支付");
+        // 按鈕只有文字，金額都在訊息裡；月份按鈕排成一列
+        assertThat(home.keyboard().get(0)).extracting(Button::text).containsExactly("💰 上月明細", "💰 本月明細");
+        assertThat(home.keyboard().get(2).get(0).text()).isEqualTo("➕ 新增單筆支付");
 
         // 信用卡：分期每月 1,000（上月起 12 期）+ 本月消費 3,000，依結帳月份算進那個月
         BankCard ctbc = bank.addCard(GROUP, ALICE, "中信", 3, 18);
@@ -246,8 +248,10 @@ class BankFlowTest {
         assertThat(home.text()).contains(MONTH.format(now.minusMonths(1)) + "　<b>26,000</b>",
                 MONTH.format(now) + "　<b>23,000</b>", MONTH.format(now.plusMonths(1)) + "　<b>1,000</b>");
         assertThat(data(home)).startsWith("rm:" + prevYm, "rm:" + nowYm, "rm:" + YYYYMM.format(now.plusMonths(1)));
-        assertThat(home.keyboard().get(3)).extracting(Button::text).containsExactly("💳 中信｜剩 6,000", "💳 台新");
-        assertThat(home.keyboard().get(3).get(0).data())
+        assertThat(home.text()).contains("• 中信　剩 <b>6,000</b>", "• 台新　無剩餘", "按卡片看分期、當月消費與出帳");
+        assertThat(home.keyboard().get(0)).extracting(Button::text).containsExactly("💰 上月明細", "💰 本月明細", "💰 下月明細");
+        assertThat(home.keyboard().get(1)).extracting(Button::text).containsExactly("💳 中信", "💳 台新");
+        assertThat(home.keyboard().get(1).get(0).data())
                 .isEqualTo("bc:" + ctbc.getId() + ":" + YYYYMM.format(ctbc.openMonth(LocalDate.now(ZoneId.of("Asia/Taipei")))));
 
         // 出帳後改算帳單；轉帳後扣掉
@@ -256,12 +260,12 @@ class BankFlowTest {
         press(ALICE, "bp:" + ctbc.getId() + ":" + YYYYMM.format(now) + ":1");
         home = say(BOB, "/menu");
         assertThat(home.text()).contains(MONTH.format(now) + "　<b>19,000</b>");
-        assertThat(home.keyboard().get(3).get(0).text()).isEqualTo("💳 中信｜剩 2,000");
+        assertThat(home.text()).contains("• 中信　剩 <b>2,000</b>");
 
         // 更早月份已出帳、還沒轉帳的卡費也算在卡片剩餘
         bank.addCharge(GROUP, ctbc.getId(), ALICE, null, new BigDecimal("700"), now.minusMonths(3));
         bank.generateBill(GROUP, ctbc.getId(), ALICE, now.minusMonths(3));
-        assertThat(say(BOB, "/menu").keyboard().get(3).get(0).text()).isEqualTo("💳 中信｜剩 2,700");
+        assertThat(say(BOB, "/menu").text()).contains("• 中信　剩 <b>2,700</b>");
     }
 
     @Test

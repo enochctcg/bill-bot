@@ -197,9 +197,9 @@ public class Views {
      * <pre>
      * 📒 <b>記帳首頁</b>
      * 💰 剩餘應繳
-     * 2026/11　<b>25,000</b>
-     * 2026/12　<b>51,000</b>
-     * 2027/01　<b>3,000</b>
+     * 上月 2026/11　<b>25,000</b>
+     * 本月 2026/12　<b>51,000</b>
+     * 下月 2027/01　<b>3,000</b>
      * </pre>
      */
     public Reply menu(long chatId, long viewerId) {
@@ -209,27 +209,35 @@ public class Views {
         List<BankCard> cards = bank.allCards(chatId);
 
         StringBuilder sb = new StringBuilder("📒 <b>記帳首頁</b>\n" + SECTION + "\n💰 <b>剩餘應繳</b>");
+        List<String> names = List.of("上月", "本月", "下月");
         List<List<Button>> kb = new ArrayList<>();
-        for (YearMonth m : months) {
+        List<Button> monthRow = new ArrayList<>();
+        for (int i = 0; i < months.size(); i++) {
+            YearMonth m = months.get(i);
             BigDecimal left = monthDue(chatId, m).total();
-            sb.append("\n").append(m.equals(now) ? "📍 " : "").append(formatMonth(m.atDay(1)))
+            sb.append("\n").append(names.get(i)).append(" ").append(formatMonth(m.atDay(1)))
                     .append("　<b>").append(Amounts.format(left)).append("</b>");
-            // 不是 0 的月份才有按鈕，點進去看明細
-            if (left.signum() > 0) {
-                kb.add(List.of(btn("💰 " + formatMonth(m.atDay(1)) + " 剩餘明細　" + Amounts.format(left), "rm:" + m.format(YYYYMM))));
-            }
+            // 不是 0 的月份才有按鈕，點進去看明細；金額只顯示在訊息裡
+            if (left.signum() > 0) monthRow.add(btn("💰 " + names.get(i) + "明細", "rm:" + m.format(YYYYMM)));
         }
-        sb.append("\n").append(SECTION).append("\n💳 <b>信用卡</b>　")
-                .append(cards.isEmpty() ? "還沒有信用卡，到 ⚙️ 設定新增" : "👇 點卡片看分期、當月消費與出帳");
+        if (!monthRow.isEmpty()) kb.add(monthRow);
 
+        sb.append("\n").append(SECTION).append("\n💳 <b>信用卡</b>");
+        if (cards.isEmpty()) sb.append("\n還沒有信用卡，到 ⚙️ 設定新增");
         List<Button> row = new ArrayList<>();
         for (BankCard c : cards) {
-            BigDecimal left = bank.remaining(c, months); // 有未轉帳的金額就顯示剩餘
-            row.add(btn("💳 " + c.getName() + (left.signum() > 0 ? "｜剩 " + Amounts.format(left) : ""),
-                    "bc:" + c.getId() + ":" + c.openMonth(today).format(YYYYMM)));
+            BigDecimal left = bank.remaining(c, months);
+            sb.append("\n• ").append(Reply.escape(c.getName())).append("　")
+                    .append(left.signum() > 0 ? "剩 <b>" + Amounts.format(left) + "</b>" : "無剩餘");
+            row.add(btn("💳 " + c.getName(), "bc:" + c.getId() + ":" + c.openMonth(today).format(YYYYMM)));
             if (row.size() == 2) { kb.add(row); row = new ArrayList<>(); }
         }
         if (!row.isEmpty()) kb.add(row);
+        if (!monthRow.isEmpty() || !cards.isEmpty()) {
+            sb.append("\n\n👇 ").append(monthRow.isEmpty() ? "" : "按月份看剩餘明細")
+                    .append(!monthRow.isEmpty() && !cards.isEmpty() ? "，" : "")
+                    .append(cards.isEmpty() ? "" : "按卡片看分期、當月消費與出帳");
+        }
         kb.add(List.of(btn("📊 總覽", "ov"), btn("⚙️ 設定", "cfg")));
         kb.add(List.of(btn("➕ 新增單筆支付", "ask:add")));
         return Reply.htmlWithButtons(Reply.page("A1") + sb, kb);

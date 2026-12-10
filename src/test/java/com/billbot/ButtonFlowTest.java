@@ -91,7 +91,7 @@ class ButtonFlowTest {
         // 設定 = 信用卡設定
         assertThat(press(ALICE, "cfg").edit().text()).startsWith("〔D1〕⚙️ <b>設定</b>｜信用卡");
         reply(ALICE, "500 房租", "➕ 記一筆\n@alice 請「回覆這則訊息」輸入金額與備註，例：1000 午餐");
-        assertThat(say(ALICE, "/menu").text()).contains("📍 " + now.format(java.time.format.DateTimeFormatter.ofPattern("yyyy/MM")) + "　<b>500</b>");
+        assertThat(say(ALICE, "/menu").text()).contains("本月 " + now.format(java.time.format.DateTimeFormatter.ofPattern("yyyy/MM")) + "　<b>500</b>");
         assertThat(say(ALICE, "/start").text()).isEqualTo(say(ALICE, "/menu").text());
 
         // 📊 總覽（整合群組合計）：每個人的未轉帳 / 已轉帳與總計，大家看到的一樣
