@@ -226,7 +226,9 @@ public class Views {
         List<Button> row = new ArrayList<>();
         for (BankCard c : cards) {
             YearMonth m = c.openMonth(today); // 本期：還沒結帳的那期
-            row.add(btn("💳 " + c.getName(), "bc:" + c.getId() + ":" + m.format(YYYYMM)));
+            BigDecimal left = bank.unpaidAmount(c); // 有未轉帳的金額就顯示剩餘
+            row.add(btn("💳 " + c.getName() + (left.signum() > 0 ? "｜剩 " + Amounts.format(left) : ""),
+                    "bc:" + c.getId() + ":" + m.format(YYYYMM)));
             if (row.size() == 2) { kb.add(row); row = new ArrayList<>(); }
         }
         if (!row.isEmpty()) kb.add(row);

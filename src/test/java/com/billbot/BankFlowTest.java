@@ -465,7 +465,7 @@ class BankFlowTest {
         // 首頁列出群組裡大家的信用卡（自己的在前），按鈕只顯示銀行名稱
         Reply home = say(ALICE, "/menu");
         assertThat(home.text()).contains("💳 <b>信用卡</b>");
-        assertThat(home.keyboard().get(0)).extracting(b -> b.text()).containsExactly("💳 台新", "💳 中信");
+        assertThat(home.keyboard().get(0)).extracting(b -> b.text()).containsExactly("💳 台新", "💳 中信｜剩 32,000");
         assertThat(home.keyboard().get(1)).extracting(b -> b.text()).containsExactly("💳 富邦");
         assertThat(data(home)).contains("bc:" + taishin.getId() + ":" + YYYYMM.format(tm), "bc:" + ctbc.getId() + ":" + YYYYMM.format(cm), "ov")
                 .doesNotContain("ba");
@@ -514,6 +514,31 @@ class BankFlowTest {
         // 沒記消費的月份沒有轉帳按鈕
         assertThat(data(press(ALICE, "bc:" + card.getId() + ":" + YYYYMM.format(open.plusMonths(1))).edit()))
                 .noneMatch(d -> d.startsWith("bp:"));
+    }
+
+    @Test
+    void homeShowsUnpaidRemainderPerCard() {
+        say(ALICE, "/menu");
+        BankCard ctbc = bank.addCard(GROUP, ALICE, "中信", 3, 18);
+        BankCard taishin = bank.addCard(GROUP, ALICE, "台新", 12, 26);
+        YearMonth cm = ctbc.openMonth(LocalDate.now(ZoneId.of("Asia/Taipei")));
+        // 只有分期、沒有消費：不顯示剩餘
+        bank.addInstallment(GROUP, taishin.getId(), ALICE, "gogoro輪胎", new BigDecimal("1367"), 3, 2,
+                taishin.openMonth(LocalDate.now(ZoneId.of("Asia/Taipei"))));
+        // 還沒產生帳單的消費也算剩餘
+        bank.addCharge(GROUP, ctbc.getId(), ALICE, null, new BigDecimal("5000"), cm);
+        assertThat(say(ALICE, "/menu").keyboard().get(0)).extracting(b -> b.text()).containsExactly("💳 中信｜剩 5,000", "💳 台新");
+
+        // 已產生、未轉帳的舊帳單也算進去
+        bank.addCharge(GROUP, ctbc.getId(), ALICE, null, new BigDecimal("3000"), YearMonth.of(2026, 10));
+        press(ALICE, "bg:" + ctbc.getId() + ":202610");
+        assertThat(say(BOB, "/menu").keyboard().get(0).get(0).text()).isEqualTo("💳 中信｜剩 8,000");
+
+        // 轉帳後扣掉；全部轉完就不顯示
+        press(ALICE, "bp:" + ctbc.getId() + ":" + YYYYMM.format(cm) + ":1");
+        assertThat(say(ALICE, "/menu").keyboard().get(0).get(0).text()).isEqualTo("💳 中信｜剩 3,000");
+        press(ALICE, "bp:" + ctbc.getId() + ":202610:1");
+        assertThat(say(ALICE, "/menu").keyboard().get(0).get(0).text()).isEqualTo("💳 中信");
     }
 
     @Test

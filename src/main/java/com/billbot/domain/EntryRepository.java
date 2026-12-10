@@ -23,6 +23,9 @@ public interface EntryRepository extends JpaRepository<Entry, Long> {
 
     Optional<Entry> findByIdAndChatIdAndDeletedFalse(Long id, Long chatId);
 
+    /** 某張信用卡還沒轉帳的帳單。 */
+    List<Entry> findByCardIdAndPaidFalseAndDeletedFalse(Long cardId);
+
     /** 某張信用卡某期自動產生的帳單。 */
     Optional<Entry> findFirstByCardIdAndBillingMonthAndDeletedFalse(Long cardId, java.time.LocalDate billingMonth);
 

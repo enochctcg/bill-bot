@@ -220,6 +220,22 @@ public class BankService {
     }
 
     /**
+     * 這張卡還沒轉帳的金額：已產生但未轉帳的帳單，加上上一期（已結帳）與本期還沒產生帳單的消費。
+     * 分期不另外算（銀行總帳已包含）。
+     */
+    @Transactional(readOnly = true)
+    public BigDecimal unpaidAmount(BankCard c) {
+        BigDecimal sum = entries.findByCardIdAndPaidFalseAndDeletedFalse(c.getId()).stream()
+                .map(Entry::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        YearMonth open = c.openMonth(today());
+        for (YearMonth m : List.of(open.minusMonths(1), open)) {
+            Statement s = statement(c, m);
+            if (s.bill().isEmpty() && s.hasCharges()) sum = sum.add(s.total());
+        }
+        return sum;
+    }
+
+    /**
      * 月份總覽用：viewerId 看得到的信用卡在 month 這期還沒產生帳單、但有記總帳或分期的帳單。
      */
     @Transactional(readOnly = true)
