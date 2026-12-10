@@ -93,6 +93,7 @@ public class LedgerService {
     /** 群組某個月份（記帳月份）的所有項目。 */
     @Transactional(readOnly = true)
     public List<Entry> listByMonth(Long chatId, java.time.YearMonth month) {
+        // 依帳單月份；信用卡帳單的月份就是結帳日所在的月份（例：12/25 結帳、1/10 繳費算 12 月）
         return entries.findByChatIdAndBillingMonthAndDeletedFalseOrderByIdAsc(chatId, month.atDay(1));
     }
 
@@ -123,7 +124,6 @@ public class LedgerService {
 
     public AdjustResult adjust(Long chatId, Long entryId, Adjustment adj, Long actorId) {
         Entry e = get(chatId, entryId);
-        requireOwner(e, actorId);
         BigDecimal before = e.getAmount();
         BigDecimal after = adj.apply(before);
         if (after.signum() < 0) {
@@ -136,7 +136,6 @@ public class LedgerService {
 
     public Entry delete(Long chatId, Long entryId, Long actorId) {
         Entry e = get(chatId, entryId);
-        requireOwner(e, actorId);
         e.markDeleted();
         changes.save(new EntryChange(e.getId(), EntryChange.Type.DELETE, e.getAmount(), null, actorId));
         return e;
@@ -170,18 +169,16 @@ public class LedgerService {
         return get(chatId, entryId);
     }
 
-    /** 只有項目本人可以編輯（增減、設定金額、刪除）。 */
+    /** 群組成員都可以編輯（增減、設定金額、刪除）；誰改的記在修改紀錄。 */
     @Transactional(readOnly = true)
     public Entry findEditable(Long chatId, Long entryId, Long actorId) {
-        Entry e = get(chatId, entryId);
-        requireOwner(e, actorId);
-        return e;
+        return get(chatId, entryId);
     }
 
-    private void requireOwner(Entry e, Long actorId) {
-        if (!e.getOwnerId().equals(actorId)) {
-            throw new BotException("這是 " + memberLabel(e.getChatId(), e.getOwnerId()) + " 的項目，只有本人可以編輯");
-        }
+    /** 最後變更這筆的人（沒有變更紀錄時是建立的人）。 */
+    @Transactional(readOnly = true)
+    public Long lastChangedBy(Entry e) {
+        return changes.findFirstByEntryIdOrderByIdDesc(e.getId()).map(EntryChange::getChangedBy).orElse(e.getCreatedBy());
     }
 
     private Entry get(Long chatId, Long entryId) {

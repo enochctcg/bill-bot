@@ -35,6 +35,11 @@ public record Reply(String text, List<List<Button>> keyboard, ForceReply forceRe
         return new Reply(text, null, new ForceReply(placeholder, selective), false);
     }
 
+    /** 畫面編號，放在每個畫面的最前面，例：〔A1〕。對照表見 README「畫面編號」。 */
+    public static String page(String code) {
+        return "〔" + code + "〕";
+    }
+
     /** 跳脫 HTML 特殊字元，用在使用者輸入的內容（項目名稱、名字）。 */
     public static String escape(String s) {
         return s == null ? null : s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");

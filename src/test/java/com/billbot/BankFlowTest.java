@@ -32,6 +32,7 @@ class BankFlowTest {
     @Autowired CommandHandler commands;
     @Autowired CallbackHandler callbacks;
     @Autowired BankService bank;
+    @Autowired com.billbot.service.LedgerService ledger;
     @Autowired BankCardRepository cards;
     @Autowired CardItemRepository items;
     @Autowired EntryRepository entries;
@@ -70,8 +71,8 @@ class BankFlowTest {
 
         CallbackResult created = press(ALICE, "bdd:" + ALICE + ":i0:3:18");
         Reply added = created.edit();
-        assertThat(added.text()).contains("✅ 已新增信用卡「中信」", "💳 <b>中信</b>｜", " 帳單 🔓", "⏳ 未出帳", "🧾 本期總帳：尚未記錄")
-                .doesNotContain("（");
+        // 新增完到 D11 管理畫面
+        assertThat(added.text()).startsWith("〔D11〕✅ 已新增信用卡「中信」").contains("⚙️ 管理 <b>中信</b>｜", " 帳單 🔓", "⏳ 未出帳", "🧾 單筆消費：尚未記錄");
         // 已經有的銀行不再出現在選項裡
         assertThat(press(ALICE, "ba").edit().keyboard().get(0).get(0).text()).isEqualTo("國泰世華");
         BankCard card = cards.findAll().get(0);
@@ -82,32 +83,46 @@ class BankFlowTest {
         Reply instPrompt = press(ALICE, "ask:inst:" + card.getId() + ":" + ym).send();
         assertThat(instPrompt.text()).contains(MONTH.format(open) + " 新增分期", "項目 每期金額 總期數 目前第幾期");
         Reply inst = reply(ALICE, "iPhone 16 2,000 12 3", instPrompt.text());
-        assertThat(inst.text()).contains("✅ 已新增分期：iPhone 16　2,000・第 3/12 期", "• iPhone 16　<b>2,000</b>・第 3/12 期");
+        // 回到 D11 管理：列出分期與刪除按鈕
+        assertThat(inst.text()).contains("✅ 已新增分期：iPhone 16　2,000・第 3/12 期", "• iPhone 16　<b>2,000</b>・第 3/12 期・剩 9 期");
+        assertThat(data(inst)).anyMatch(d -> d.startsWith("bi:")).contains("bm:" + card.getId() + ":" + YYYYMM.format(open.plusMonths(1)));
+        // D2 只看：總額、未到期、前後月、分期明細；沒有新增 / 刪除按鈕
+        Reply view = press(BOB, "bc:" + card.getId() + ":" + ym).edit();
+        assertThat(view.text()).startsWith("〔D2〕").contains("🧾 單筆消費 －", "📦 本期分期 <b>2,000</b>・未到期 <b>18,000</b>", "狀態：⏳ 未出帳");
+        assertThat(data(view)).containsExactly("bin:" + card.getId() + ":" + ym,
+                "bc:" + card.getId() + ":" + YYYYMM.format(open.minusMonths(1)), "bc:" + card.getId() + ":" + YYYYMM.format(open.plusMonths(1)), "menu");
+        // 下一頁 D10：分期未到期明細
+        Reply d10 = press(ALICE, "bin:" + card.getId() + ":" + ym).edit();
+        assertThat(d10.text()).startsWith("〔D10〕").contains("• iPhone 16　每期 <b>2,000</b>・第 3/12 期",
+                "剩 9 期・未到期 <b>18,000</b>", "本期分期：<b>2,000</b>", "未到期合計：<b>18,000</b>");
+        assertThat(data(d10)).containsExactly("bc:" + card.getId() + ":" + ym, "menu"); // 只看不改
 
-        // 只有分期、還沒記總帳：不能產生帳單
-        assertThat(inst.text()).contains("🧾 本期總帳：尚未記錄", "📦 分期", "分期小計：<b>2,000</b>")
-                .doesNotContain("合計：<b>2,000</b>");
-        assertThat(data(inst)).doesNotContain("bg:" + card.getId() + ":" + ym);
+        // 只有分期、還沒記消費：管理畫面不能產生帳單，只能「出帳單」
+        assertThat(data(inst)).doesNotContain("bg:" + card.getId() + ":" + ym).contains("ask:bill:" + card.getId() + ":" + ym);
 
         // 記本期總帳：合計只算總帳，分期不加進去
         Reply chgPrompt = press(ALICE, "ask:chg:" + card.getId() + ":" + ym).send();
-        assertThat(chgPrompt.text()).contains(MONTH.format(open) + " 記總帳", "本期總帳金額");
+        assertThat(chgPrompt.text()).contains(MONTH.format(open) + " 新增單筆消費", "消費金額");
         Reply chg = reply(ALICE, "32000 帳單總額", chgPrompt.text());
-        assertThat(chg.text()).contains("✅ 已記總帳：帳單總額　32,000", "🧾 本期總帳", "合計：<b>32,000</b>", "⏳ 未出帳")
-                .doesNotContain("合計：<b>34,000</b>");
+        assertThat(chg.text()).contains("✅ 已新增單筆消費：帳單總額　32,000", "合計：<b>32,000</b>", "⏳ 未出帳")
+                .doesNotContain("34,000");
         assertThat(data(chg)).contains("bg:" + card.getId() + ":" + ym);
 
         // 下一期：分期推進到第 4 期，總帳不會帶過去
         Reply next = press(ALICE, "bc:" + card.getId() + ":" + YYYYMM.format(open.plusMonths(1))).edit();
-        assertThat(next.text()).contains("iPhone 16　<b>2,000</b>・第 4/12 期", "本期總帳：尚未記錄").doesNotContain("帳單總額");
+        assertThat(next.text()).contains("🧾 單筆消費 －", "・未到期 <b>16,000</b>").doesNotContain("帳單總額");
+        assertThat(press(ALICE, "bin:" + card.getId() + ":" + YYYYMM.format(open.plusMonths(1))).edit().text())
+                .contains("第 4/12 期", "剩 8 期");
         // 第 1 期之前沒有分期
         assertThat(press(ALICE, "bc:" + card.getId() + ":" + YYYYMM.format(open.minusMonths(3))).edit().text())
-                .contains("本期總帳：尚未記錄").doesNotContain("📦 分期");
+                .contains("🧾 單筆消費 －", "📦 本期分期 －");
 
         // 信用卡列表：PSE Enoch 中信 2026/12 帳單 0 有分期
         Reply home = press(ALICE, "bk").edit();
         assertThat(home.text()).contains("• Alice <b>中信</b>｜每月 3 號結帳・18 號前繳費");
         assertThat(home.keyboard().get(0).get(0).text()).isEqualTo("Alice 中信 " + MONTH.format(open) + " 帳單 32,000 有分期");
+        assertThat(home.keyboard().get(0).get(0).data()).isEqualTo("bm:" + card.getId()); // 自己的卡 → 管理
+        assertThat(press(BOB, "bm:" + card.getId()).alert()).isTrue(); // 別人不能管理
         // 下個月沒有分期的話不顯示「有分期」→ 用另一張沒有分期的卡確認
         BankCard plain = bank.addCard(GROUP, ALICE, "台新", 12, 26);
         assertThat(press(ALICE, "bk").edit().keyboard().get(1).get(0).text())
@@ -132,8 +147,8 @@ class BankFlowTest {
         assertThat(bill.getDueDate()).isEqualTo(LocalDate.of(2026, 11, 18));
         assertThat(bill.getCardId()).isEqualTo(card.getId());
 
-        // 出現在未轉帳清單，詳情頁可以回到帳單明細
-        assertThat(press(BOB, "st:u:0").edit().text()).contains("<b>中信卡費</b>（2026/11）", "💰 <b>3,500</b>");
+        // 群組未轉帳清單保留之前月份還沒轉的帳單；詳情頁可以回到帳單明細
+        assertThat(press(BOB, "st:u:0").edit().text()).contains("（含之前月份未轉帳 1 筆）", "<b>中信卡費</b>（2026/11）", "💰 <b>3,500</b>");
         assertThat(data(press(BOB, "e:" + bill.getId()).edit())).contains("bc:" + card.getId() + ":202611");
 
         // 再補一筆該期消費 → 未轉帳的帳單自動更新
@@ -256,13 +271,15 @@ class BankFlowTest {
         YearMonth open = card.openMonth(LocalDate.now(ZoneId.of("Asia/Taipei")));
         // 上個月就繳完的分期不提醒
         bank.addInstallment(GROUP, card.getId(), ALICE, "Moncler", new BigDecimal("5783"), 12, 12, open.minusMonths(1));
-        assertThat(press(ALICE, "st:u:0").edit().text()).doesNotContain("Moncler").contains("目前沒有未轉帳的項目");
+        assertThat(press(ALICE, "st:u:0").edit().text()).doesNotContain("Moncler").contains("本月沒有未轉帳的項目");
 
         // 已產生帳單的期數不再列在提醒
         bank.addInstallment(GROUP, card.getId(), ALICE, "Lv", new BigDecimal("11750"), 12, 4, open);
         bank.addCharge(GROUP, card.getId(), ALICE, null, new BigDecimal("30000"), open);
         press(ALICE, "bg:" + card.getId() + ":" + YYYYMM.format(open));
-        assertThat(press(ALICE, "st:u:0").edit().text()).contains("💳 <b>中信卡費</b>").doesNotContain("💳 <b>信用卡帳單</b>");
+        // 這期帳單月份可能不是本月，用個人清單確認
+        assertThat(press(ALICE, "me").edit().text()).contains("💳 <b>中信卡費</b>").doesNotContain("💳 <b>信用卡帳單</b>");
+        assertThat(press(ALICE, "st:u:0").edit().text()).doesNotContain("💳 <b>信用卡帳單</b>");
     }
 
     @Test
@@ -270,8 +287,8 @@ class BankFlowTest {
         BankCard card = bank.addCard(GROUP, ALICE, "中信", 3, 18);
         bank.addCharge(GROUP, card.getId(), ALICE, "全聯", new BigDecimal("3500"), YearMonth.of(2026, 11));
         Reply r = press(ALICE, "bg:" + card.getId() + ":202611").edit();
-        assertThat(r.text()).startsWith("🧾 已加入未轉帳：中信卡費 3,500・期限 ");
-        assertThat(data(r)).contains("l:" + ALICE + ":u:0");
+        assertThat(r.text()).startsWith("〔D11〕🧾 已加入未轉帳：中信卡費 3,500・期限 ");
+        assertThat(data(r)).anyMatch(d -> d.startsWith("e:"));
     }
 
     @Test
@@ -282,7 +299,7 @@ class BankFlowTest {
         bank.addCharge(GROUP, card.getId(), ALICE, "加油", new BigDecimal("1000"), m);
         press(ALICE, "bg:" + card.getId() + ":202611");
 
-        assertThat(press(ALICE, "bi:" + chg.getId() + ":202611").edit().text()).contains("確定要刪除總帳「全聯　3,500」");
+        assertThat(press(ALICE, "bi:" + chg.getId() + ":202611").edit().text()).contains("確定要刪除單筆消費「全聯　3,500」");
         Reply after = press(ALICE, "bix:" + chg.getId() + ":202611").edit();
         assertThat(after.text()).contains("🗑 已刪除：全聯", "合計：<b>1,000</b>");
         assertThat(entries.findAll().get(0).getAmount()).isEqualByComparingTo("1000");
@@ -344,9 +361,165 @@ class BankFlowTest {
     }
 
     @Test
+    void monthViewTotalThenPayOneByOne() {
+        say(ALICE, "/menu");
+        BankCard card = bank.addCard(GROUP, ALICE, "中信", 3, 18);
+        YearMonth open = card.openMonth(LocalDate.now(ZoneId.of("Asia/Taipei")));
+        String ym = YYYYMM.format(open);
+        bank.addCharge(GROUP, card.getId(), ALICE, null, new BigDecimal("12345"), open);
+        Entry rent = ledger.add(GROUP, ALICE, new BigDecimal("19000"), "房租", ALICE, open.atDay(1), null);
+
+        // ① 月份：信用卡表格（銀行、結帳日、繳費期限、總帳）＋其他帳單
+        Reply month = press(BOB, "mo:" + ym).edit();
+        assertThat(month.text()).contains("<pre>銀行  結帳日  繳費期限  總帳\n中信  ", "12,345</pre>",
+                "🏠 <b>其他帳單</b>", "❌ 房租　<b>19,000</b>");
+        assertThat(data(month)).contains("bc:" + card.getId() + ":" + ym, "mt:" + ym);
+        assertThat(month.text()).startsWith("〔A2〕📅");
+        // 卡片帳單的返回鍵回到該月帳單
+        assertThat(data(press(BOB, "bc:" + card.getId() + ":" + ym).edit())).contains("menu");
+        assertThat(press(BOB, "mt:" + ym).edit().text()).startsWith("〔A3〕");
+        assertThat(press(ALICE, "mp:" + ym).edit().text()).startsWith("〔A4〕");
+
+        // ② 計算總帳單：還沒產生的信用卡帳單也算進去
+        Reply total = press(BOB, "mt:" + ym).edit();
+        assertThat(total.text()).contains("🧮 <b>", "❌  房租  19,000", "🧾  中信卡費  12,345",
+                "💰 合計 <b>31,345</b>", "✅ 已轉帳 <b>0</b>｜❌ 未轉帳 <b>31,345</b>");
+        assertThat(data(total)).contains("mp:" + ym, "mo:" + ym);
+
+        // ③ 逐筆轉帳：信用卡先產生帳單，再一筆一筆按
+        Reply pay = press(ALICE, "mp:" + ym).edit();
+        assertThat(data(pay)).contains("mx:" + rent.getId() + ":1:" + ym, "bg:" + card.getId() + ":" + ym + ":p");
+        CallbackResult gen = press(ALICE, "bg:" + card.getId() + ":" + ym + ":p");
+        assertThat(gen.edit().text()).contains("💸 <b>", "未轉帳 2 筆 <b>31,345</b>");
+        Entry bill = entries.findAll().stream().filter(e -> e.getCardId() != null).findFirst().orElseThrow();
+        assertThat(data(gen.edit())).contains("mx:" + bill.getId() + ":1:" + ym).noneMatch(d -> d.startsWith("bg:"));
+
+        CallbackResult paidRent = press(BOB, "mx:" + rent.getId() + ":1:" + ym);
+        assertThat(paidRent.toast()).isEqualTo("✅ 已轉帳：房租");
+        assertThat(data(paidRent.edit())).contains("mx:" + rent.getId() + ":0:" + ym);
+        CallbackResult done = press(ALICE, "mx:" + bill.getId() + ":1:" + ym);
+        assertThat(done.edit().text()).contains("🎉 這個月都轉完了");
+        assertThat(press(ALICE, "mt:" + ym).edit().text()).contains("✅ 已轉帳 <b>31,345</b>｜❌ 未轉帳 <b>0</b>");
+        // 改回未轉帳
+        assertThat(press(BOB, "mx:" + rent.getId() + ":0:" + ym).toast()).isEqualTo("❌ 改回未轉帳：房租");
+    }
+
+    @Test
+    void cardBillShowsInStatementMonth() {
+        say(ALICE, "/menu");
+        // 25 號結帳、隔月 10 號繳費：這期帳單算在結帳的月份
+        BankCard card = bank.addCard(GROUP, ALICE, "中信", 25, 10);
+        YearMonth open = card.openMonth(LocalDate.now(ZoneId.of("Asia/Taipei")));
+        YearMonth next = open.plusMonths(1);
+        String ym = YYYYMM.format(open), nextYm = YYYYMM.format(next);
+        bank.addCharge(GROUP, card.getId(), ALICE, null, new BigDecimal("6000"), open);
+
+        assertThat(press(ALICE, "mo:" + nextYm).edit().text()).doesNotContain("中信");
+        Reply month = press(ALICE, "mo:" + ym).edit();
+        assertThat(month.text()).contains("中信  " + shortDate(card.statementDate(open)) + "   " + shortDate(card.dueDate(open)), "6,000");
+        assertThat(data(month)).contains("bc:" + card.getId() + ":" + ym);
+        assertThat(data(press(ALICE, "bc:" + card.getId() + ":" + ym).edit())).contains("menu");
+
+        // 產生的帳單也留在結帳月份
+        Reply after = press(ALICE, "bg:" + card.getId() + ":" + ym + ":p").edit();
+        assertThat(after.text()).contains(MONTH.format(open) + " 逐筆轉帳", "未轉帳 1 筆 <b>6,000</b>");
+        assertThat(press(ALICE, "mt:" + nextYm).edit().text()).doesNotContain("中信卡費");
+    }
+
+    private static String shortDate(LocalDate d) {
+        return d.getYear() == LocalDate.now(ZoneId.of("Asia/Taipei")).getYear()
+                ? d.format(java.time.format.DateTimeFormatter.ofPattern("MM/dd"))
+                : d.format(java.time.format.DateTimeFormatter.ofPattern("yyyy/MM/dd"));
+    }
+
+    @Test
+    void manualBillFromCardScreenWithoutTotal() {
+        say(ALICE, "/menu");
+        BankCard card = bank.addCard(GROUP, ALICE, "台新", 12, 26);
+        YearMonth open = card.openMonth(LocalDate.now(ZoneId.of("Asia/Taipei")));
+        String ym = YYYYMM.format(open);
+        bank.addInstallment(GROUP, card.getId(), ALICE, "gogoro輪胎", new BigDecimal("1367"), 3, 2, open);
+        // 只有分期、還沒記總帳：管理畫面能按「出帳單」
+        Reply d2 = press(ALICE, "bm:" + card.getId() + ":" + ym).edit();
+        assertThat(data(d2)).contains("ask:bill:" + card.getId() + ":" + ym).noneMatch(d -> d.startsWith("bg:"));
+        assertThat(press(BOB, "ask:bill:" + card.getId() + ":" + ym).alert()).isTrue(); // 只有本人
+        Reply prompt = press(ALICE, "ask:bill:" + card.getId() + ":" + ym).send();
+        Reply done = reply(ALICE, "8000", prompt.text());
+        assertThat(done.text()).contains("✅ 已記總帳", "🧾 已加入未轉帳：台新卡費 8,000", "🧾 已產生帳單");
+        Entry bill = entries.findAll().stream().filter(e -> e.getCardId() != null).findFirst().orElseThrow();
+        assertThat(bill.getAmount()).isEqualByComparingTo("8000");
+        assertThat(data(done)).contains("e:" + bill.getId()).noneMatch(d -> d.startsWith("ask:bill"));
+    }
+
+    @Test
+    void homeListsGroupCardsWithCurrentInstallmentsAndCharges() {
+        say(BOB, "/menu");
+        BankCard taishin = bank.addCard(GROUP, ALICE, "台新", 12, 26);
+        BankCard ctbc = bank.addCard(GROUP, ALICE, "中信", 3, 18);
+        bank.addCard(GROUP, BOB, "富邦", 5, 20); // 別人的卡也會出現在首頁
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Taipei"));
+        YearMonth tm = taishin.openMonth(today), cm = ctbc.openMonth(today);
+        bank.addInstallment(GROUP, taishin.getId(), ALICE, "gogoro輪胎", new BigDecimal("1367"), 3, 2, tm);
+        bank.addCharge(GROUP, ctbc.getId(), ALICE, null, new BigDecimal("32000"), cm);
+
+        // 首頁列出群組裡大家的信用卡（自己的在前），按鈕只顯示銀行名稱
+        Reply home = say(ALICE, "/menu");
+        assertThat(home.text()).contains("💳 <b>信用卡</b>");
+        assertThat(home.keyboard().get(0)).extracting(b -> b.text()).containsExactly("💳 台新", "💳 中信");
+        assertThat(home.keyboard().get(1)).extracting(b -> b.text()).containsExactly("💳 富邦");
+        assertThat(data(home)).contains("bc:" + taishin.getId() + ":" + YYYYMM.format(tm), "bc:" + ctbc.getId() + ":" + YYYYMM.format(cm), "ov")
+                .doesNotContain("ba");
+        assertThat(press(ALICE, "bc:" + ctbc.getId() + ":" + YYYYMM.format(cm)).edit().text())
+                .contains("🧾 單筆消費 <b>32,000</b>", "📦 本期分期 －", "狀態：❌ 未轉帳（尚未產生帳單）");
+        // 點卡片：本期分期（含剩幾期）與其他消費總額
+        Reply d2 = press(ALICE, "bc:" + taishin.getId() + ":" + YYYYMM.format(tm)).edit();
+        assertThat(d2.text()).contains("🧾 單筆消費 －", "📦 本期分期 <b>1,367</b>・未到期 <b>1,367</b>");
+        assertThat(press(ALICE, "bin:" + taishin.getId() + ":" + YYYYMM.format(tm)).edit().text())
+                .contains("gogoro輪胎　每期 <b>1,367</b>・第 2/3 期", "剩 1 期・未到期 <b>1,367</b>");
+        assertThat(press(ALICE, "bin:" + taishin.getId() + ":" + YYYYMM.format(tm.plusMonths(1))).edit().text())
+                .contains("第 3/3 期\n　最後一期");
+        // Bob 也看得到 Alice 的卡（自己的排前面），可以打開明細
+        assertThat(say(BOB, "/menu").keyboard().get(0)).extracting(b -> b.text()).containsExactly("💳 富邦", "💳 台新");
+        assertThat(press(BOB, "bc:" + ctbc.getId() + ":" + YYYYMM.format(cm)).edit().text()).contains("💳 <b>中信</b>");
+        // 設為不公開的卡，別人的首頁就不會出現
+        bank.setPublic(GROUP, ctbc.getId(), ALICE, false);
+        assertThat(data(say(BOB, "/menu"))).noneMatch(d -> d.startsWith("bc:" + ctbc.getId() + ":"));
+    }
+
+    @Test
+    void markCardBillPaidFromStatementScreen() {
+        say(ALICE, "/menu");
+        BankCard card = bank.addCard(GROUP, ALICE, "中信", 3, 18);
+        YearMonth open = card.openMonth(LocalDate.now(ZoneId.of("Asia/Taipei")));
+        String ym = YYYYMM.format(open);
+        bank.addCharge(GROUP, card.getId(), ALICE, null, new BigDecimal("5000"), open);
+
+        // 還沒產生帳單：別人不能代為產生；本人按「標記已轉帳」會先產生帳單再標記
+        assertThat(data(press(BOB, "bc:" + card.getId() + ":" + ym).edit())).contains("bp:" + card.getId() + ":" + ym + ":1");
+        assertThat(press(BOB, "bp:" + card.getId() + ":" + ym + ":1").alert()).isTrue();
+        CallbackResult paid = press(ALICE, "bp:" + card.getId() + ":" + ym + ":1");
+        assertThat(paid.toast()).isEqualTo("✅ 已標記為已轉帳");
+        assertThat(paid.edit().text()).contains("狀態：✅ 已轉帳");
+        assertThat(data(paid.edit())).contains("bp:" + card.getId() + ":" + ym + ":0");
+        Entry bill = entries.findAll().get(0);
+        assertThat(bill.isPaid()).isTrue();
+        assertThat(bill.getAmount()).isEqualByComparingTo("5000");
+
+        // 帳單產生後任何人都能切換
+        CallbackResult undo = press(BOB, "bp:" + card.getId() + ":" + ym + ":0");
+        assertThat(undo.toast()).isEqualTo("❌ 已改回未轉帳");
+        assertThat(undo.edit().text()).contains("狀態：❌ 未轉帳");
+        assertThat(entries.findById(bill.getId()).orElseThrow().isPaid()).isFalse();
+
+        // 沒記消費的月份沒有轉帳按鈕
+        assertThat(data(press(ALICE, "bc:" + card.getId() + ":" + YYYYMM.format(open.plusMonths(1))).edit()))
+                .noneMatch(d -> d.startsWith("bp:"));
+    }
+
+    @Test
     void menuAndCommand() {
         // 首頁改為月份總覽；信用卡入口在設定與未轉帳清單下方
-        assertThat(data(say(ALICE, "/menu"))).doesNotContain("bk").contains("cfg");
+        assertThat(data(say(ALICE, "/menu"))).doesNotContain("bk").contains("ov");
         assertThat(data(press(ALICE, "cfg").edit())).contains("bk");
         assertThat(data(press(ALICE, "st:u:0").edit())).contains("bk");
         assertThat(data(press(ALICE, "me").edit())).contains("bk");

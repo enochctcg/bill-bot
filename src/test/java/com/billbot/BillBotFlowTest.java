@@ -86,18 +86,15 @@ class BillBotFlowTest {
         // 自己沒有項目
         assertThat(say(GROUP, BOB, "/list")).contains("Bob 沒有未轉帳的項目");
 
-        // B 只能查看，不能編輯 A 的項目
-        assertThat(say(GROUP, BOB, "/edit " + id + " +200")).contains("這是 Alice 的項目，只有本人可以編輯");
-        assertThat(say(GROUP, BOB, "/del " + id)).contains("只有本人可以編輯");
-
-        // A 自己增減
-        assertThat(say(GROUP, ALICE, "/edit " + id + " +200")).contains("已修改 #" + id + "：1,000 → 1,200", "修改者：Alice", "金額：1,200");
-        assertThat(say(GROUP, ALICE, "/edit #" + id + " -50")).contains("1,200 → 1,150");
+        // B 也可以編輯 A 的項目：提交人仍是 A，變更者記成 B
+        assertThat(say(GROUP, BOB, "/edit " + id + " +200")).contains("已修改 #" + id + "：1,000 → 1,200", "修改者：Bob",
+                "提交人：Alice", "變更者：Bob", "金額：1,200");
+        assertThat(say(GROUP, ALICE, "/edit #" + id + " -50")).contains("1,200 → 1,150", "變更者：Alice");
         assertThat(say(GROUP, ALICE, "/edit " + id + " =800")).contains("1,150 → 800");
         assertThat(say(GROUP, BOB, "/total @alice")).contains("Alice 合計", "❌ 未轉帳：1,050", "✅ 已轉帳：0");
 
         String history = say(GROUP, ALICE, "/history " + id);
-        assertThat(history).contains("Alice　新增 1,000", "Alice　1,000 → 1,200", "Alice　1,200 → 1,150", "Alice　1,150 → 800");
+        assertThat(history).contains("Alice　新增 1,000", "Bob　1,000 → 1,200", "Alice　1,200 → 1,150", "Alice　1,150 → 800");
 
         assertThat(say(GROUP, ALICE, "/del " + id)).contains("已刪除 #" + id);
         assertThat(say(GROUP, BOB, "/total @alice")).contains("❌ 未轉帳：250");
@@ -108,7 +105,7 @@ class BillBotFlowTest {
     void summaryAcrossMembers() {
         say(GROUP, ALICE, "/add 1000");
         say(GROUP, BOB, "/add 300.5");
-        assertThat(say(GROUP, BOB, "/all")).contains("Alice：❌ 1,000｜✅ 0", "Bob：❌ 300.5｜✅ 0", "總計：❌ 1,300.5｜✅ 0");
+        assertThat(say(GROUP, BOB, "/all")).contains("Alice：❌ <b>1,000</b>｜✅ <b>0</b>", "Bob：❌ <b>300.5</b>｜✅ <b>0</b>", "總計：❌ <b>1,300.5</b>｜✅ <b>0</b>");
     }
 
     @Test
@@ -120,7 +117,7 @@ class BillBotFlowTest {
         assertThat(say(GROUP, BOB, "/paid " + id)).contains("已標記為已轉帳 #" + id, "修改者：Bob", "已轉帳：✅");
         assertThat(say(GROUP, BOB, "/paid " + id)).contains("⚠️", "已經是已轉帳");
         assertThat(say(GROUP, BOB, "/total @alice")).contains("❌ 未轉帳：500", "✅ 已轉帳：19,000");
-        assertThat(say(GROUP, BOB, "/all")).contains("Alice：❌ 500｜✅ 19,000");
+        assertThat(say(GROUP, BOB, "/all")).contains("Alice：❌ <b>500</b>｜✅ <b>19,000</b>");
         // /list 預設只列未轉帳
         assertThat(say(GROUP, BOB, "/list @alice")).contains("水費").doesNotContain("房租");
 

@@ -14,7 +14,7 @@ import org.springframework.stereotype.Component;
  * mo:{yyyyMM}            某個月份的帳單
  * cfg                    設定
  * me                     按的人自己的未轉帳項目
- * sum                    群組合計
+ * sum                    總覽（舊的群組合計按鈕）
  * st:{u|p}:{page}        群組所有未轉帳(u) / 已轉帳(p) 項目
  * mem:{page}             成員清單
  * l:{owner}:{u|p}:{page} 某人的未轉帳 / 已轉帳項目（舊格式 l:{owner}:{page} 視為未轉帳）
@@ -52,13 +52,23 @@ public class CallbackHandler {
         long chat = ev.chatId();
         try {
             return switch (p[0]) {
-                case "menu" -> CallbackResult.edit(views.menu(chat));
+                case "menu" -> CallbackResult.edit(views.menu(chat, ev.fromId()));
                 case "mo" -> CallbackResult.edit(views.monthView(chat, ev.fromId(), month(p, 1)));
                 case "cfg" -> CallbackResult.edit(views.settings());
+                case "ov" -> CallbackResult.edit(views.overview(chat, ev.fromId()));
+                case "mt" -> CallbackResult.edit(views.monthTotal(chat, ev.fromId(), month(p, 1)));
+                case "mp" -> CallbackResult.edit(views.monthPay(chat, ev.fromId(), month(p, 1)));
+                case "mx" -> {
+                    boolean toPaid = num(p, 2) == 1;
+                    var e = ledger.setPaid(chat, num(p, 1), toPaid, ev.fromId());
+                    yield CallbackResult.edit((toPaid ? "✅ 已轉帳：" : "❌ 改回未轉帳：") + java.util.Objects.toString(e.getNote(), "-"),
+                            views.monthPay(chat, ev.fromId(), month(p, 3)));
+                }
                 case "w" -> wizard.handle(ev);
                 case "me" -> CallbackResult.edit(views.ownerList(chat, ev.fromId(), ev.fromId(), false, 0));
                 case "st" -> CallbackResult.edit(views.statusList(chat, ev.fromId(), paid(p, 1), (int) num(p, 2)));
-                case "sum" -> CallbackResult.edit(views.summary(chat));
+                case "sm" -> CallbackResult.edit(views.monthStatusList(chat, paid(p, 2), (int) num(p, 3), month(p, 1)));
+                case "sum" -> CallbackResult.edit(views.overview(chat, ev.fromId())); // 舊的「群組合計」按鈕
                 case "mem" -> CallbackResult.edit(views.members(chat, (int) num(p, 1)));
                 case "l" -> p.length == 3
                         ? CallbackResult.edit(views.ownerList(chat, num(p, 1), ev.fromId(), false, (int) num(p, 2)))
@@ -74,7 +84,7 @@ public class CallbackHandler {
                 case "dc" -> CallbackResult.edit("已刪除", views.deleted(ledger.delete(chat, num(p, 1), ev.fromId())));
                 case "a" -> adjust(ev, num(p, 1), p.length > 2 ? p[2] : "");
                 case "ask" -> ask(ev, p);
-                case "bk", "bc", "bg", "bi", "bix", "bd", "bdx", "ba", "bb", "bsd", "bdd", "bcd", "bce", "bcf", "bv" -> bank.handle(ev, p);
+                case "bk", "bc", "bin", "bm", "bp", "bg", "bi", "bix", "bd", "bdx", "ba", "bb", "bsd", "bdd", "bcd", "bce", "bcf", "bv" -> bank.handle(ev, p);
                 case "noop" -> new CallbackResult(null, false, null, null);
                 default -> CallbackResult.error("這個按鈕已失效，請重新開啟 /menu");
             };
@@ -107,7 +117,7 @@ public class CallbackHandler {
                 ledger.findEditable(ev.chatId(), num(p, 2), ev.fromId());
                 yield CallbackResult.send(views.setPrompt(ev.chatId(), num(p, 2), mention));
             }
-            case "card", "inst", "chg" -> CallbackResult.send(bank.prompt(ev, p, mention));
+            case "card", "inst", "chg", "bill" -> CallbackResult.send(bank.prompt(ev, p, mention));
             default -> CallbackResult.error("這個按鈕已失效，請重新開啟 /menu");
         };
     }

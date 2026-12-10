@@ -233,6 +233,21 @@ public class BankService {
         return result;
     }
 
+    /**
+     * 結帳日在某月份、看得到且有內容（總帳、分期或已產生帳單）的信用卡帳單，依繳費期限排序。
+     * 例：中信 12/25 結帳、1/10 繳費，算在 12 月。
+     */
+    @Transactional(readOnly = true)
+    public List<Statement> monthCards(long chatId, YearMonth month, long viewerId) {
+        List<Statement> result = new java.util.ArrayList<>();
+        for (BankCard c : visibleCards(chatId, viewerId)) {
+            Statement s = statement(c, month);
+            if (s.bill().isPresent() || s.hasCharges() || !s.installments().isEmpty()) result.add(s);
+        }
+        result.sort(java.util.Comparator.comparing((Statement s) -> s.card().dueDate(s.month())));
+        return result;
+    }
+
     /** 手動產生 / 更新某期帳單（未結帳的月份也可以先產生）。 */
     public BillResult generateBill(long chatId, long cardId, long actorId, YearMonth month) {
         BankCard c = owned(chatId, cardId, actorId);

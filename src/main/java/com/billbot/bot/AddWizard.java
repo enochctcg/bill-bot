@@ -141,7 +141,7 @@ public class AddWizard {
             }
             case "x" -> {
                 drafts.delete(d);
-                return CallbackResult.edit("已取消", Reply.withButtons("✖️ 已取消記一筆",
+                return CallbackResult.edit("已取消", Reply.withButtons(Reply.page("B7") + "✖️ 已取消記一筆",
                         List.of(List.of(btn("➕ 重新記一筆", "ask:add"), home()))));
             }
             default -> throw new BotException("這個按鈕已失效，請重新按 ➕ 記一筆");
@@ -297,7 +297,7 @@ public class AddWizard {
             kb.add(r);
         }
         kb.add(List.of(btn("✖️ 取消", w + "x")));
-        return Reply.withButtons(progress(d) + "① 請選擇月份（📍 為本月）", kb);
+        return Reply.withButtons(Reply.page("B1") + progress(d) + "① 請選擇月份（📍 為本月）", kb);
     }
 
     private Reply itemStep(EntryDraft d) {
@@ -320,7 +320,7 @@ public class AddWizard {
         if (!row.isEmpty()) kb.add(row);
         kb.add(List.of(btn("✏️ 自行輸入", w + "it")));
         kb.add(List.of(btn("⬅️ 上一步", w + "back"), btn("✖️ 取消", w + "x")));
-        return Reply.withButtons(progress(d) + "② 請選擇項目，或按「自行輸入」", kb);
+        return Reply.withButtons(Reply.page("B2") + progress(d) + "② 請選擇項目，或按「自行輸入」", kb);
     }
 
     private Reply amountStep(EntryDraft d) {
@@ -340,7 +340,7 @@ public class AddWizard {
                 kb.add(List.of(btn("上次「" + d.getItem() + "」" + Amounts.format(last),
                         w + "ka:" + last.stripTrailingZeros().toPlainString()))));
         kb.add(List.of(btn("⬅️ 上一步", w + "back"), btn("✅ 確定", w + "kok")));
-        return Reply.withButtons(progress(d) + "③ 請用下方數字鍵輸入金額，再按「確定」", kb);
+        return Reply.withButtons(Reply.page("B3") + progress(d) + "③ 請用下方數字鍵輸入金額，再按「確定」", kb);
     }
 
     private Reply dueStep(EntryDraft d) {
@@ -383,7 +383,7 @@ public class AddWizard {
             kb.add(List.of(btn("不設定期限", w + "d:none")));
         }
         kb.add(List.of(btn("⬅️ 上一步", w + "back"), btn("✖️ 取消", w + "x")));
-        return Reply.withButtons(progress(d) + "④ 請選擇繳費期限（📍 為今天）", kb);
+        return Reply.withButtons(Reply.page("B4") + progress(d) + "④ 請選擇繳費期限（📍 為今天）", kb);
     }
 
     private Reply confirmStep(EntryDraft d) {
@@ -394,7 +394,7 @@ public class AddWizard {
                 + "項目：" + d.getItem() + "\n"
                 + "金額：" + Amounts.format(d.getAmount()) + "\n"
                 + "繳費期限：" + (d.getDueDate() == null ? "不設定" : Views.formatDate(d.getDueDate()));
-        return Reply.withButtons(text, List.of(
+        return Reply.withButtons(Reply.page("B5") + text, List.of(
                 List.of(btn("✅ 確認送出", w + "ok")),
                 List.of(btn("修改月份", w + "go:MONTH"), btn("修改項目", w + "go:ITEM")),
                 List.of(btn("修改金額", w + "go:AMOUNT"), btn("修改期限", w + "go:DUE")),

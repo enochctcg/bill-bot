@@ -35,7 +35,7 @@ public class CommandHandler {
             /add 金額 [項目] — 快速記一筆（本月、不設期限），例：/add 1000 午餐
             /list [@某人] — 列出未轉帳項目（不填就是自己；也可以回覆某人的訊息再打 /list）
             /total [@某人] — 未轉帳 / 已轉帳合計
-            /all — 群組每個人的合計
+            /all — 總覽（群組每個人的合計）
             /edit 編號 +金額 / -金額 / =金額 — 例：/edit 12 +200
             /paid 編號 — 標記已轉帳 ✅
             /unpaid 編號 — 改回未轉帳 ❌
@@ -93,11 +93,11 @@ public class CommandHandler {
 
             return Optional.ofNullable(switch (command) {
                 case "add" -> args.isEmpty() ? wizard.start(msg.chatId(), msg.fromId()) : add(msg, args);
-                case "start", "menu" -> views.menu(msg.chatId());
-                case "help" -> Reply.withButtons(HELP, List.of(List.of(home())));
+                case "start", "menu" -> views.menu(msg.chatId(), msg.fromId());
+                case "help" -> Reply.withButtons(Reply.page("E7") + HELP, List.of(List.of(home())));
                 case "list" -> views.ownerList(msg.chatId(), resolveTarget(msg, args), msg.fromId(), false, 0);
                 case "total" -> total(msg, args);
-                case "all" -> views.summary(msg.chatId());
+                case "all" -> views.overview(msg.chatId(), msg.fromId());
                 case "card", "bank" -> bank.cards(msg.chatId(), msg.fromId());
                 case "edit" -> edit(msg, args);
                 case "paid" -> paid(msg, requireId(args, "/paid 編號"), true);
@@ -141,7 +141,7 @@ public class CommandHandler {
 
     private Reply total(IncomingMessage msg, String args) {
         long owner = resolveTarget(msg, args);
-        return Reply.withButtons("💰 " + ledger.memberLabel(msg.chatId(), owner) + " 合計\n"
+        return Reply.withButtons(Reply.page("E6") + "💰 " + ledger.memberLabel(msg.chatId(), owner) + " 合計\n"
                         + "❌ 未轉帳：" + Amounts.format(ledger.total(msg.chatId(), owner, false)) + "\n"
                         + "✅ 已轉帳：" + Amounts.format(ledger.total(msg.chatId(), owner, true)),
                 List.of(List.of(btn("❌ 未轉帳項目", "l:" + owner + ":u:0"), btn("✅ 已轉帳項目", "l:" + owner + ":p:0")),
@@ -152,7 +152,7 @@ public class CommandHandler {
         Entry e = ledger.setPaid(msg.chatId(), id, paid, msg.fromId());
         String head = (paid ? "✅ 已標記為已轉帳" : "❌ 已改回未轉帳") + " #" + id
                 + "\n修改者：" + ledger.memberLabel(msg.chatId(), msg.fromId());
-        return Reply.withButtons(head + "\n\n" + views.block(e), views.entryKeyboard(e));
+        return Reply.withButtons(Reply.page("B6") + head + "\n\n" + views.block(e), views.entryKeyboard(e));
     }
 
     private Reply edit(IncomingMessage msg, String args) {
@@ -166,7 +166,7 @@ public class CommandHandler {
         LedgerService.AdjustResult r = ledger.adjust(msg.chatId(), id, adj, msg.fromId());
         String head = "✏️ 已修改 #" + id + "：" + Amounts.format(r.before()) + " → " + Amounts.format(r.after())
                 + "\n修改者：" + ledger.memberLabel(msg.chatId(), msg.fromId());
-        return Reply.withButtons(head + "\n\n" + views.block(r.entry()), views.editKeyboard(r.entry()));
+        return Reply.withButtons(Reply.page("C2") + head + "\n\n" + views.block(r.entry()), views.editKeyboard(r.entry()));
     }
 
     /** 決定要查誰：有 @username 就用它，否則看是否回覆別人的訊息，都沒有就是自己。 */
