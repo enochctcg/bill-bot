@@ -86,7 +86,7 @@ class ButtonFlowTest {
         java.time.YearMonth now = java.time.YearMonth.now(java.time.ZoneId.of("Asia/Taipei"));
         java.time.format.DateTimeFormatter f = java.time.format.DateTimeFormatter.ofPattern("yyyyMM");
         // 還沒有信用卡：首頁是三個月剩餘應繳 + 總覽、設定、新增單筆支付
-        assertThat(data(menu)).containsExactly("ov", "cfg", "ask:add");
+        assertThat(data(menu)).containsExactly("ov", "cfg", "rc", "ask:add");
         assertThat(menu.text()).startsWith("〔A1〕📒 <b>記帳首頁</b>").contains("還沒有信用卡");
         // 設定 = 信用卡設定
         assertThat(press(ALICE, "cfg").edit().text()).startsWith("〔D1〕⚙️ <b>設定</b>｜信用卡");
@@ -117,7 +117,7 @@ class ButtonFlowTest {
         assertThat(ov2.keyboard().get(1)).extracting(b -> b.text()).containsExactly("❌ 上月未轉 (1)", "✅ 上月已轉 (1)");
         Reply prevU = press(ALICE, "sm:" + prevYm + ":u:0").edit();
         assertThat(prevU.text()).startsWith("〔E2〕📅 <b>" + now.minusMonths(1).format(slash) + "</b>").contains("房貸").doesNotContain("電費", "午餐");
-        assertThat(data(prevU)).contains("e:" + prevUnpaid, "sm:" + prevYm + ":p:0", "ov");
+        assertThat(data(prevU)).contains("e:" + prevUnpaid + ":sm:" + prevYm + ":u:0", "sm:" + prevYm + ":p:0", "ov");
         assertThat(press(ALICE, "sm:" + prevYm + ":p:0").edit().text()).contains("電費").doesNotContain("房貸");
         assertThat(press(ALICE, "sm:" + thisYm + ":u:0").edit().text()).contains("這個月沒有未轉帳的項目");
         // 舊的「群組合計」按鈕也到總覽
@@ -149,7 +149,7 @@ class ButtonFlowTest {
         assertThat(list.text()).contains("<b>Alice</b>", "❌ 未轉帳｜1 筆｜合計 <b>1,000</b>");
         // 舊格式按鈕（l:{owner}:{page}）仍可用
         assertThat(press(BOB, "l:" + ALICE + ":0").edit().text()).isEqualTo(list.text());
-        assertThat(data(list)).contains("e:" + id);
+        assertThat(data(list)).contains("e:" + id + ":l:" + ALICE + ":u:0");
 
         Reply detail = press(BOB, "e:" + id).edit();
         assertThat(detail.text()).contains("#" + id, "提交人：Alice", "項目：午餐", "金額：1,000", "已轉帳：❌", "變更者：Alice", "變更時間：");
@@ -213,7 +213,7 @@ class ButtonFlowTest {
         assertThat(paidList.text()).contains("✅ 已轉帳｜1 筆｜合計 <b>19,000</b>",
                         "✅ <b>房租</b>（" + BillBotFlowTest.THIS_MONTH + "）\n　💰 <b>19,000</b> 元・📅 無期限")
                 .doesNotContain("午餐");
-        assertThat(data(paidList)).contains("e:" + rent);
+        assertThat(data(paidList)).contains("e:" + rent + ":st:p:0");
 
         // 個人清單也分開
         assertThat(press(BOB, "l:" + ALICE + ":u:0").edit().text()).contains("Alice 沒有未轉帳的項目");
@@ -232,7 +232,7 @@ class ButtonFlowTest {
         Reply group = press(BOB, "st:u:0").edit();
         assertThat(group.text()).startsWith("〔E2〕📅 <b>" + BillBotFlowTest.THIS_MONTH + "</b>（含之前月份未轉帳 1 筆）")
                 .contains("房租", "房貸").doesNotContain("電費");
-        assertThat(data(group)).contains("e:" + lastMonth).doesNotContain("e:" + nextMonth);
+        assertThat(data(group)).contains("e:" + lastMonth + ":st:u:0").doesNotContain("e:" + nextMonth + ":st:u:0");
         press(BOB, "pay:" + lastMonth + ":1");
         assertThat(press(BOB, "st:p:0").edit().text()).doesNotContain("房貸"); // 上個月已轉帳的不列
         assertThat(press(BOB, "st:u:0").edit().text()).doesNotContain("房貸", "含之前月份");

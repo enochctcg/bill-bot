@@ -5,6 +5,7 @@ import com.billbot.service.Adjustment;
 import com.billbot.service.Amounts;
 import com.billbot.service.BotException;
 import com.billbot.service.LedgerService;
+import com.billbot.service.RecurringService;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
@@ -41,6 +42,7 @@ public class CommandHandler {
             /unpaid 編號 — 改回未轉帳 ❌
             /del 編號 — 刪除
             /history 編號 — 查看修改紀錄
+            /fixed — 🔁 週期性支出（房租、房貸…每月自動產生未轉帳項目）
             /card — ⚙️ 設定信用卡的結帳日與繳費期限（分期、當月消費、出帳在首頁點卡片）
             """;
 
@@ -51,9 +53,14 @@ public class CommandHandler {
     private final Views views;
     private final AddWizard wizard;
     private final BankHandler bank;
+    private final RecurringHandler recurring;
+    private final RecurringService recurrings;
     private final Clock clock;
 
-    public CommandHandler(LedgerService ledger, Views views, AddWizard wizard, BankHandler bank, Clock clock) {
+    public CommandHandler(LedgerService ledger, Views views, AddWizard wizard, BankHandler bank,
+                          RecurringHandler recurring, RecurringService recurrings, Clock clock) {
+        this.recurring = recurring;
+        this.recurrings = recurrings;
         this.ledger = ledger;
         this.views = views;
         this.wizard = wizard;
@@ -77,12 +84,15 @@ public class CommandHandler {
 
         String text = msg.text().trim();
         try {
+            if (text.startsWith("/") || msg.replyToBotText() != null) recurrings.ensure(msg.chatId()); // 週期性支出補產生到下個月
             if (!text.startsWith("/")) {
                 if (msg.replyToBotText() == null) return Optional.empty();
                 Optional<MessageOutcome> wizardAnswer = wizard.answer(msg, msg.replyToBotText());
                 if (wizardAnswer.isPresent()) return wizardAnswer;
                 Optional<Reply> bankAnswer = bank.answer(msg, msg.replyToBotText());
                 if (bankAnswer.isPresent()) return bankAnswer.map(MessageOutcome::of);
+                Optional<Reply> recurringAnswer = recurring.answer(msg, msg.replyToBotText());
+                if (recurringAnswer.isPresent()) return recurringAnswer.map(MessageOutcome::of);
                 return Optional.ofNullable(answerPrompt(msg, text)).map(MessageOutcome::of);
             }
 
@@ -99,6 +109,7 @@ public class CommandHandler {
                 case "total" -> total(msg, args);
                 case "all" -> views.overview(msg.chatId(), msg.fromId());
                 case "card", "bank" -> bank.cards(msg.chatId(), null);
+                case "fixed", "recurring" -> recurring.list(msg.chatId(), null);
                 case "edit" -> edit(msg, args);
                 case "paid" -> paid(msg, requireId(args, "/paid 編號"), true);
                 case "unpaid" -> paid(msg, requireId(args, "/unpaid 編號"), false);

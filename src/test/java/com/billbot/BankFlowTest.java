@@ -128,7 +128,7 @@ class BankFlowTest {
                 "• iPhone 16　<b>2,000</b>・第 3/12 期・剩 9 期", "🧾 <b>當月新增</b>　<b>1,200</b>", "• 全聯　<b>1,200</b>",
                 "💰 應繳 <b>3,200</b>", "帳單：⏳ 未出帳", "繳費：❌ 未轉帳");
         assertThat(d2.keyboard().get(0)).extracting(Button::text).containsExactly("📦 調整分期（1）", "🧾 新增當月（1）");
-        assertThat(d2.keyboard().get(1)).extracting(Button::text).containsExactly("⏳ 未出帳", "❌ 未轉帳");
+        assertThat(d2.keyboard().get(1)).extracting(Button::text).containsExactly("🧾 標記已出帳", "✅ 標記已轉帳");
         assertThat(d2.keyboard().get(1)).extracting(Button::data).containsExactly("bo:" + id + ym + ":1", "bp:" + id + ym + ":1");
 
         // 下一期：分期推進到第 4 期，當月消費不會帶過去
@@ -198,7 +198,7 @@ class BankFlowTest {
         // 轉帳
         Reply paid = press(BOB, "bp:" + id + ym + ":1").edit();
         assertThat(paid.text()).contains("繳費：✅ 已轉帳");
-        assertThat(paid.keyboard().get(1)).extracting(Button::text).containsExactly("🧾 已出帳", "✅ 已轉帳");
+        assertThat(paid.keyboard().get(1)).extracting(Button::text).containsExactly("↩️ 改回未出帳", "↩️ 改回未轉帳");
         assertThat(press(BOB, "bo:" + id + ym + ":0").toast()).contains("要先改回未轉帳");
         // 已轉帳後再改內容，帳單金額不變，畫面標示差異
         bank.addCharge(GROUP, card.getId(), BOB, null, new BigDecimal("100"), open);
@@ -234,10 +234,10 @@ class BankFlowTest {
                 .doesNotContain("9,999", "📍");
         // 不是 0 的月份才有明細按鈕
         String prevYm = YYYYMM.format(now.minusMonths(1)), nowYm = YYYYMM.format(now);
-        assertThat(data(home)).containsExactly("rm:" + prevYm, "rm:" + nowYm, "ov", "cfg", "ask:add");
+        assertThat(data(home)).containsExactly("rm:" + prevYm, "rm:" + nowYm, "ov", "cfg", "rc", "ask:add");
         // 按鈕只有文字，金額都在訊息裡；月份按鈕排成一列
         assertThat(home.keyboard().get(0)).extracting(Button::text).containsExactly("💰 上月明細", "💰 本月明細");
-        assertThat(home.keyboard().get(2).get(0).text()).isEqualTo("➕ 新增單筆支付");
+        assertThat(home.keyboard().get(2)).extracting(Button::text).containsExactly("🔁 週期性支出", "➕ 新增單筆支付");
 
         // 信用卡：分期每月 1,000（上月起 12 期）+ 本月消費 3,000，依結帳月份算進那個月
         BankCard ctbc = bank.addCard(GROUP, ALICE, "中信", 3, 18);
@@ -248,7 +248,11 @@ class BankFlowTest {
         assertThat(home.text()).contains(MONTH.format(now.minusMonths(1)) + "　<b>26,000</b>",
                 MONTH.format(now) + "　<b>23,000</b>", MONTH.format(now.plusMonths(1)) + "　<b>1,000</b>");
         assertThat(data(home)).startsWith("rm:" + prevYm, "rm:" + nowYm, "rm:" + YYYYMM.format(now.plusMonths(1)));
-        assertThat(home.text()).contains("• 中信　剩 <b>6,000</b>", "• 台新　無剩餘", "按卡片看分期、當月消費與出帳");
+        // 卡片顯示分期餘額：目前這期起還沒轉帳的全部期數（消費不算）
+        YearMonth open = ctbc.openMonth(LocalDate.now(ZoneId.of("Asia/Taipei")));
+        int left = 12 - (int) java.time.temporal.ChronoUnit.MONTHS.between(now.minusMonths(1), open);
+        assertThat(home.text()).contains("• 中信　分期餘額 <b>" + String.format("%,d", left * 1000) + "</b>",
+                "• 台新　無分期餘額", "按卡片看分期、當月消費與出帳");
         assertThat(home.keyboard().get(0)).extracting(Button::text).containsExactly("💰 上月明細", "💰 本月明細", "💰 下月明細");
         assertThat(home.keyboard().get(1)).extracting(Button::text).containsExactly("💳 中信", "💳 台新");
         assertThat(home.keyboard().get(1).get(0).data())
@@ -260,12 +264,17 @@ class BankFlowTest {
         press(ALICE, "bp:" + ctbc.getId() + ":" + YYYYMM.format(now) + ":1");
         home = say(BOB, "/menu");
         assertThat(home.text()).contains(MONTH.format(now) + "　<b>19,000</b>");
-        assertThat(home.text()).contains("• 中信　剩 <b>2,000</b>");
 
-        // 更早月份已出帳、還沒轉帳的卡費也算在卡片剩餘
-        bank.addCharge(GROUP, ctbc.getId(), ALICE, null, new BigDecimal("700"), now.minusMonths(3));
-        bank.generateBill(GROUP, ctbc.getId(), ALICE, now.minusMonths(3));
-        assertThat(say(BOB, "/menu").text()).contains("• 中信　剩 <b>2,700</b>");
+        // 目前這期轉帳後扣掉一期
+        String openYm = YYYYMM.format(open);
+        press(ALICE, "bp:" + ctbc.getId() + ":" + openYm + ":1");
+        assertThat(say(BOB, "/menu").text()).contains("• 中信　分期餘額 <b>" + String.format("%,d", (left - 1) * 1000) + "</b>");
+        press(ALICE, "bp:" + ctbc.getId() + ":" + openYm + ":0");
+
+        // 更早已出帳、還沒轉帳的那期分期也算進餘額
+        bank.addInstallment(GROUP, taishin.getId(), BOB, "冰箱", new BigDecimal("500"), 3, 3, open.minusMonths(3));
+        bank.generateBill(GROUP, taishin.getId(), BOB, open.minusMonths(5));
+        assertThat(say(BOB, "/menu").text()).contains("• 台新　分期餘額 <b>500</b>");
     }
 
     @Test
@@ -283,7 +292,21 @@ class BankFlowTest {
         assertThat(detail.text()).startsWith("〔A2〕💰 <b>" + MONTH.format(now) + " 剩餘應繳</b>　<b>23,000</b>")
                 .contains("❌ <b>未轉帳</b>｜1 筆", "<b>房租</b>", "⏳ <b>信用卡未出帳</b>", "• <b>中信</b>　應繳 <b>4,000</b>")
                 .doesNotContain("水費");
-        assertThat(data(detail)).containsExactly("e:" + rent, "bc:" + card.getId() + ":" + ym, "menu");
+        String back = "rm:" + ym;
+        assertThat(data(detail)).containsExactly("e:" + rent + ":" + back, "bc:" + card.getId() + ":" + ym, "menu");
+
+        // A2 → C1：返回回到 A2；轉帳、編輯後也一樣
+        Reply item = press(BOB, "e:" + rent + ":" + back).edit();
+        assertThat(item.text()).startsWith("〔C1〕");
+        assertThat(data(item)).containsExactly("pay:" + rent + ":1:" + back, "ed:" + rent + ":" + back, back, "menu");
+        assertThat(item.keyboard().get(2).get(0).text()).isEqualTo("⬅️ 返回明細");
+        assertThat(press(BOB, back).edit().text()).startsWith("〔A2〕");
+        Reply edit = press(BOB, "a:" + rent + ":+100:" + back).edit();
+        assertThat(data(edit)).contains("a:" + rent + ":+100:" + back, "e:" + rent + ":" + back);
+        press(BOB, "a:" + rent + ":-100:" + back);
+        Reply paid = press(BOB, "pay:" + rent + ":1:" + back).edit();
+        assertThat(data(paid)).contains("pay:" + rent + ":0:" + back, back);
+        press(BOB, "pay:" + rent + ":0:" + back);
 
         // 出帳後卡費變成未轉帳項目；全部轉完顯示完成
         bank.generateBill(GROUP, card.getId(), ALICE, now);

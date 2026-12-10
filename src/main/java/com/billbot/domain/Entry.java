@@ -47,6 +47,9 @@ public class Entry {
     /** 由信用卡帳單自動產生時，記下來源卡片；一般項目為 null。 */
     private Long cardId;
 
+    /** 由週期性支出自動產生時，記下來源；一般項目為 null。 */
+    private Long recurringId;
+
     /** 是否已轉帳。 */
     @Column(nullable = false)
     private boolean paid = false;
@@ -86,9 +89,22 @@ public class Entry {
     public LocalDate getBillingMonth() { return billingMonth; }
     public LocalDate getDueDate() { return dueDate; }
     public Long getCardId() { return cardId; }
+    public Long getRecurringId() { return recurringId; }
 
     public void linkCard(Long cardId) {
         this.cardId = cardId;
+    }
+
+    public void linkRecurring(Long recurringId) {
+        this.recurringId = recurringId;
+    }
+
+    /** 週期性支出修改後，同步還沒轉帳的項目。 */
+    public void syncRecurring(String note, BigDecimal amount, LocalDate dueDate) {
+        this.note = note;
+        this.amount = amount;
+        this.dueDate = dueDate;
+        this.updatedAt = Instant.now();
     }
 
     /** 最後變更時間：沒改過就是建立時間。 */

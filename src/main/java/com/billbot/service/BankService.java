@@ -209,16 +209,29 @@ public class BankService {
     }
 
     /**
-     * 這張卡在 months 這些月份還沒轉帳的金額（已出帳看帳單，未出帳看應繳），
-     * 再加上更早月份已出帳但還沒轉帳的帳單。
+     * 分期餘額：這張卡所有分期還沒轉帳的期數總額。
+     * 目前這期之後的期數都算（已轉帳的除外）；之前的期數只算已出帳未轉帳的，
+     * 以及剛結帳、還沒出帳的上一期（卡片在那期結帳日之後才建立的不算）。
      */
     @Transactional(readOnly = true)
-    public BigDecimal remaining(BankCard c, List<YearMonth> months) {
-        YearMonth first = months.stream().min(YearMonth::compareTo).orElseThrow();
-        BigDecimal sum = entries.findByCardIdAndPaidFalseAndDeletedFalse(c.getId()).stream()
-                .filter(e -> e.getBillingMonth() != null && YearMonth.from(e.getBillingMonth()).isBefore(first))
-                .map(Entry::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
-        for (YearMonth m : months) sum = sum.add(statement(c, m).remaining());
+    public BigDecimal installmentBalance(BankCard c) {
+        YearMonth open = c.openMonth(today());
+        java.util.Map<YearMonth, Boolean> paid = new java.util.HashMap<>();
+        for (Entry e : entries.findByCardIdAndDeletedFalse(c.getId())) {
+            if (e.getBillingMonth() != null) paid.put(YearMonth.from(e.getBillingMonth()), e.isPaid());
+        }
+        YearMonth prev = open.minusMonths(1);
+        boolean prevCounts = !createdAfterStatement(c, prev);
+        BigDecimal sum = BigDecimal.ZERO;
+        for (CardItem i : items.findByCardIdAndDeletedFalseOrderByIdAsc(c.getId())) {
+            if (!i.isInstallment()) continue;
+            for (YearMonth m = i.getStartMonth(); !m.isAfter(i.getLastMonth()); m = m.plusMonths(1)) {
+                Boolean p = paid.get(m);
+                boolean counts = !m.isBefore(open) ? !Boolean.TRUE.equals(p)
+                        : p != null ? !p : m.equals(prev) && prevCounts;
+                if (counts) sum = sum.add(i.getAmount());
+            }
+        }
         return sum;
     }
 

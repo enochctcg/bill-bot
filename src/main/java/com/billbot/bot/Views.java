@@ -193,7 +193,7 @@ public class Views {
     // ---- 畫面 ----
 
     /**
-     * 首頁：上個月、這個月、下個月的剩餘應繳，下方是信用卡（有剩餘的顯示金額）、總覽、設定、新增單筆支付。
+     * 首頁：上個月、這個月、下個月的剩餘應繳，下方是信用卡（顯示分期餘額）、總覽、設定、週期性支出、新增單筆支付。
      * <pre>
      * 📒 <b>記帳首頁</b>
      * 💰 剩餘應繳
@@ -226,9 +226,9 @@ public class Views {
         if (cards.isEmpty()) sb.append("\n還沒有信用卡，到 ⚙️ 設定新增");
         List<Button> row = new ArrayList<>();
         for (BankCard c : cards) {
-            BigDecimal left = bank.remaining(c, months);
+            BigDecimal balance = bank.installmentBalance(c);
             sb.append("\n• ").append(Reply.escape(c.getName())).append("　")
-                    .append(left.signum() > 0 ? "剩 <b>" + Amounts.format(left) + "</b>" : "無剩餘");
+                    .append(balance.signum() > 0 ? "分期餘額 <b>" + Amounts.format(balance) + "</b>" : "無分期餘額");
             row.add(btn("💳 " + c.getName(), "bc:" + c.getId() + ":" + c.openMonth(today).format(YYYYMM)));
             if (row.size() == 2) { kb.add(row); row = new ArrayList<>(); }
         }
@@ -239,7 +239,7 @@ public class Views {
                     .append(cards.isEmpty() ? "" : "按卡片看分期、當月消費與出帳");
         }
         kb.add(List.of(btn("📊 總覽", "ov"), btn("⚙️ 設定", "cfg")));
-        kb.add(List.of(btn("➕ 新增單筆支付", "ask:add")));
+        kb.add(List.of(btn("🔁 週期性支出", "rc"), btn("➕ 新增單筆支付", "ask:add")));
         return Reply.htmlWithButtons(Reply.page("A1") + sb, kb);
     }
 
@@ -277,7 +277,7 @@ public class Views {
             }
         }
         List<List<Button>> kb = new ArrayList<>();
-        for (Entry e : due.entries()) kb.add(List.of(btn(buttonLabel(e), "e:" + e.getId())));
+        for (Entry e : due.entries()) kb.add(List.of(btn(buttonLabel(e), "e:" + e.getId() + ":rm:" + ym)));
         for (Statement st : due.unbilled()) {
             kb.add(List.of(btn("💳 " + st.card().getName() + " " + formatMonth(month.atDay(1)) + "　" + Amounts.format(st.amount()),
                     "bc:" + st.card().getId() + ":" + ym)));
@@ -312,7 +312,7 @@ public class Views {
         }
         Page p = Page.of(items.size(), page);
         List<Entry> shown = items.subList(p.from, p.to);
-        for (Entry e : shown) kb.add(List.of(btn(buttonLabel(e), "e:" + e.getId())));
+        for (Entry e : shown) kb.add(List.of(btn(buttonLabel(e), "e:" + e.getId() + ":" + prefix + code(paid) + ":" + p.page)));
         addPager(kb, p, prefix + code(paid) + ":");
         kb.add(back);
         return Reply.htmlWithButtons(Reply.page("E2") + cards("📅 <b>" + formatMonth(month.atDay(1)) + "</b>\n"
@@ -337,7 +337,7 @@ public class Views {
         items = items.stream().sorted(BY_DUE).toList();
         Page p = Page.of(items.size(), page);
         List<Entry> shown = items.subList(p.from, p.to);
-        for (Entry e : shown) kb.add(List.of(btn(buttonLabel(e), "e:" + e.getId())));
+        for (Entry e : shown) kb.add(List.of(btn(buttonLabel(e), "e:" + e.getId() + ":st:" + code(paid) + ":" + p.page)));
         addPager(kb, p, "st:" + code(paid) + ":");
         addPendingButtons(kb, pending, "u");
         kb.add(footer(paid, btn("👥 查成員項目", "mem:0")));
@@ -379,7 +379,7 @@ public class Views {
         items = items.stream().sorted(BY_DUE).toList();
         Page p = Page.of(items.size(), page);
         List<Entry> shown = items.subList(p.from, p.to);
-        for (Entry e : shown) kb.add(List.of(btn(buttonLabel(e), "e:" + e.getId())));
+        for (Entry e : shown) kb.add(List.of(btn(buttonLabel(e), "e:" + e.getId() + ":l:" + ownerId + ":" + code(paid) + ":" + p.page)));
         addPager(kb, p, "l:" + ownerId + ":" + code(paid) + ":");
         addPendingButtons(kb, pending, "l");
         kb.add(footer(paid, btn("👥 成員", "mem:0")));
@@ -391,20 +391,38 @@ public class Views {
     }
 
     public Reply entryDetail(Entry e) {
-        return Reply.withButtons(Reply.page("C1") + "🧾 #" + e.getId() + "\n" + block(e), entryKeyboard(e));
+        return entryDetail(e, null);
+    }
+
+    /** back：從哪個畫面點進來（那個畫面的 callback data），返回時回到那裡；null 表示回到建立者的清單。 */
+    public Reply entryDetail(Entry e, String back) {
+        return Reply.withButtons(Reply.page("C1") + "🧾 #" + e.getId() + "\n" + block(e), entryKeyboard(e, back));
     }
 
     /** 編輯畫面（群組成員都能打開）。 */
     public Reply editDetail(Entry e) {
-        return Reply.withButtons(Reply.page("C2") + "✏️ 編輯 #" + e.getId() + "\n" + block(e), editKeyboard(e));
+        return editDetail(e, null);
+    }
+
+    public Reply editDetail(Entry e, String back) {
+        return Reply.withButtons(Reply.page("C2") + "✏️ 編輯 #" + e.getId() + "\n" + block(e), editKeyboard(e, back));
+    }
+
+    /** 接在 callback data 後面的返回目標。 */
+    private static String tail(String back) {
+        return back == null ? "" : ":" + back;
     }
 
     /** 項目詳情的按鈕（精簡）：轉帳狀態、帳單明細、編輯、返回、首頁。 */
     public List<List<Button>> entryKeyboard(Entry e) {
+        return entryKeyboard(e, null);
+    }
+
+    public List<List<Button>> entryKeyboard(Entry e, String back) {
         long id = e.getId();
         Button payToggle = e.isPaid()
-                ? btn("↩️ 改回未轉帳 " + UNPAID, "pay:" + id + ":0")
-                : btn("標記已轉帳 " + PAID, "pay:" + id + ":1");
+                ? btn("↩️ 改回未轉帳 " + UNPAID, "pay:" + id + ":0" + tail(back))
+                : btn("標記已轉帳 " + PAID, "pay:" + id + ":1" + tail(back));
         List<List<Button>> kb = new ArrayList<>();
         kb.add(List.of(payToggle));
         List<Button> row = new ArrayList<>();
@@ -412,27 +430,32 @@ public class Views {
             // 信用卡自動產生的帳單：可以回去看該期明細
             row.add(btn("💳 帳單明細", "bc:" + e.getCardId() + ":" + e.getBillingMonth().format(DateTimeFormatter.ofPattern("yyyyMM"))));
         }
-        row.add(btn("✏️ 編輯", "ed:" + id));
+        row.add(btn("✏️ 編輯", "ed:" + id + tail(back)));
         kb.add(row);
-        kb.add(List.of(btn("⬅️ 返回清單", "l:" + e.getOwnerId() + ":" + code(e.isPaid()) + ":0"), home()));
+        kb.add(List.of(back == null ? btn("⬅️ 返回清單", "l:" + e.getOwnerId() + ":" + code(e.isPaid()) + ":0")
+                : btn(back.startsWith("rm:") ? "⬅️ 返回明細" : "⬅️ 返回清單", back), home()));
         return kb;
     }
 
     /** 編輯畫面的按鈕：快速增減、自訂增減、設定金額、修改紀錄、刪除。 */
     public List<List<Button>> editKeyboard(Entry e) {
+        return editKeyboard(e, null);
+    }
+
+    public List<List<Button>> editKeyboard(Entry e, String back) {
         long id = e.getId();
         List<Button> plus = new ArrayList<>();
         List<Button> minus = new ArrayList<>();
         for (int step : QUICK_STEPS) {
-            plus.add(btn("+" + step, "a:" + id + ":+" + step));
-            minus.add(btn("-" + step, "a:" + id + ":-" + step));
+            plus.add(btn("+" + step, "a:" + id + ":+" + step + tail(back)));
+            minus.add(btn("-" + step, "a:" + id + ":-" + step + tail(back)));
         }
         return List.of(
                 plus,
                 minus,
                 List.of(btn("✏️ 自訂增減", "ask:adj:" + id), btn("🟰 設定金額", "ask:set:" + id)),
                 List.of(btn("🕘 修改紀錄", "h:" + id), btn("🗑 刪除", "d:" + id)),
-                List.of(btn("✅ 完成", "e:" + id), home()));
+                List.of(btn("✅ 完成", "e:" + id + tail(back)), home()));
     }
 
     public Reply history(long chatId, long entryId) {

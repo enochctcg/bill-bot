@@ -55,6 +55,7 @@ public final class TelegramTypes {
         return List.of(
                 new BotCommand("menu", "開啟按鈕選單"),
                 new BotCommand("add", "新增單筆支付；快速：/add 1000 午餐"),
+                new BotCommand("fixed", "週期性支出：房租、房貸每月自動產生"),
                 new BotCommand("list", "列出未轉帳項目：/list @某人"),
                 new BotCommand("total", "未轉帳/已轉帳合計：/total @某人"),
                 new BotCommand("all", "群組每個人的合計"),

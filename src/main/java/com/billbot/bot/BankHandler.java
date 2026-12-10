@@ -357,8 +357,9 @@ public class BankHandler {
             boolean billed = s.bill().isPresent();
             boolean paid = s.bill().map(Entry::isPaid).orElse(false);
             kb.add(List.of(
-                    billed ? btn("🧾 已出帳", "bo:" + c.getId() + ":" + ym + ":0") : btn("⏳ 未出帳", "bo:" + c.getId() + ":" + ym + ":1"),
-                    paid ? btn(Views.PAID + " 已轉帳", "bp:" + c.getId() + ":" + ym + ":0") : btn(Views.UNPAID + " 未轉帳", "bp:" + c.getId() + ":" + ym + ":1")));
+                    // 按鈕顯示按下去會做的事：未出帳 → 標記已出帳；已出帳 → 改回未出帳（轉帳同理）
+                    billed ? btn("↩️ 改回未出帳", "bo:" + c.getId() + ":" + ym + ":0") : btn("🧾 標記已出帳", "bo:" + c.getId() + ":" + ym + ":1"),
+                    paid ? btn("↩️ 改回未轉帳", "bp:" + c.getId() + ":" + ym + ":0") : btn(Views.PAID + " 標記已轉帳", "bp:" + c.getId() + ":" + ym + ":1")));
         }
         kb.add(List.of(btn("◀️ " + MONTH.format(month.minusMonths(1)), "bc:" + c.getId() + ":" + YYYYMM.format(month.minusMonths(1))),
                 btn(MONTH.format(month.plusMonths(1)) + " ▶️", "bc:" + c.getId() + ":" + YYYYMM.format(month.plusMonths(1)))));

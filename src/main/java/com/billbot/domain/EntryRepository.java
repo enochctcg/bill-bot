@@ -26,6 +26,15 @@ public interface EntryRepository extends JpaRepository<Entry, Long> {
     /** 某張信用卡還沒轉帳的帳單。 */
     List<Entry> findByCardIdAndPaidFalseAndDeletedFalse(Long cardId);
 
+    /** 週期性支出某個月是否產生過項目（含已刪除，刪掉的不再補）。 */
+    boolean existsByRecurringIdAndBillingMonth(Long recurringId, java.time.LocalDate billingMonth);
+
+    /** 週期性支出產生、還沒轉帳的項目。 */
+    List<Entry> findByRecurringIdAndPaidFalseAndDeletedFalse(Long recurringId);
+
+    /** 某張信用卡所有的帳單。 */
+    List<Entry> findByCardIdAndDeletedFalse(Long cardId);
+
     /** 某張信用卡某期自動產生的帳單。 */
     Optional<Entry> findFirstByCardIdAndBillingMonthAndDeletedFalse(Long cardId, java.time.LocalDate billingMonth);
 

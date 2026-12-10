@@ -4,6 +4,7 @@ import com.billbot.service.Adjustment;
 import com.billbot.service.Amounts;
 import com.billbot.service.BotException;
 import com.billbot.service.LedgerService;
+import com.billbot.service.RecurringService;
 import org.springframework.stereotype.Component;
 
 /**
@@ -19,16 +20,17 @@ import org.springframework.stereotype.Component;
  * st:{u|p}:{page}        群組所有未轉帳(u) / 已轉帳(p) 項目
  * mem:{page}             成員清單
  * l:{owner}:{u|p}:{page} 某人的未轉帳 / 已轉帳項目（舊格式 l:{owner}:{page} 視為未轉帳）
- * pay:{id}:{1|0}         標記已轉帳 / 改回未轉帳
- * e:{id}            項目詳情（精簡按鈕）
- * ed:{id}           編輯畫面（只有本人）
- * a:{id}:{+/-n}     快速增減
+ * pay:{id}:{1|0}[:back]  標記已轉帳 / 改回未轉帳
+ * e:{id}[:back]     項目詳情（精簡按鈕）；back 是點進來的畫面（例 rm:202612、st:u:0），返回時回到那裡
+ * ed:{id}[:back]    編輯畫面
+ * a:{id}:{+/-n}[:back]  快速增減
  * h:{id}            修改紀錄
  * d:{id}            刪除確認；dc:{id} 確定刪除
  * ask:add                開始「記一筆」引導流程（見 {@link AddWizard}）
  * w:{draftId}:...        「記一筆」引導流程的按鈕
  * ask:adj:{id} | ask:set:{id}   送出需要打字回覆的提示
  * bk / bs / bc / bin / bch / bo / bp / bg / bi / bix / bd / bdx / ba / bb / bsd / bdd / bcd / bce / bcf、ask:card / inst / chg / ei   信用卡（見 {@link BankHandler}）
+ * rc / rd / rdx、ask:rec / re   週期性支出（見 {@link RecurringHandler}）
  * noop              不做事（頁碼按鈕）
  * </pre>
  */
@@ -39,16 +41,22 @@ public class CallbackHandler {
     private final Views views;
     private final AddWizard wizard;
     private final BankHandler bank;
+    private final RecurringHandler recurring;
+    private final RecurringService recurrings;
 
-    public CallbackHandler(LedgerService ledger, Views views, AddWizard wizard, BankHandler bank) {
+    public CallbackHandler(LedgerService ledger, Views views, AddWizard wizard, BankHandler bank,
+                           RecurringHandler recurring, RecurringService recurrings) {
         this.ledger = ledger;
         this.views = views;
         this.wizard = wizard;
         this.bank = bank;
+        this.recurring = recurring;
+        this.recurrings = recurrings;
     }
 
     public CallbackResult handle(CallbackEvent ev) {
         ledger.touchMember(ev.chatId(), ev.fromId(), ev.fromUsername(), ev.fromName());
+        recurrings.ensure(ev.chatId()); // 週期性支出補產生到下個月
         String[] p = ev.data() == null ? new String[]{""} : ev.data().split(":");
         long chat = ev.chatId();
         try {
@@ -66,18 +74,19 @@ public class CallbackHandler {
                 case "l" -> p.length == 3
                         ? CallbackResult.edit(views.ownerList(chat, num(p, 1), ev.fromId(), false, (int) num(p, 2)))
                         : CallbackResult.edit(views.ownerList(chat, num(p, 1), ev.fromId(), paid(p, 2), (int) num(p, 3)));
-                case "pay" -> pay(ev, num(p, 1), num(p, 2) == 1);
-                case "e" -> CallbackResult.edit(views.entryDetail(chat, num(p, 1)));
-                case "ed" -> CallbackResult.edit(views.editDetail(ledger.findEditable(chat, num(p, 1), ev.fromId())));
+                case "pay" -> pay(ev, num(p, 1), num(p, 2) == 1, rest(p, 3));
+                case "e" -> CallbackResult.edit(views.entryDetail(ledger.find(chat, num(p, 1)), rest(p, 2)));
+                case "ed" -> CallbackResult.edit(views.editDetail(ledger.findEditable(chat, num(p, 1), ev.fromId()), rest(p, 2)));
                 case "h" -> CallbackResult.edit(views.history(chat, num(p, 1)));
                 case "d" -> {
                     ledger.findEditable(chat, num(p, 1), ev.fromId());
                     yield CallbackResult.edit(views.deleteConfirm(chat, num(p, 1)));
                 }
                 case "dc" -> CallbackResult.edit("已刪除", views.deleted(ledger.delete(chat, num(p, 1), ev.fromId())));
-                case "a" -> adjust(ev, num(p, 1), p.length > 2 ? p[2] : "");
+                case "a" -> adjust(ev, num(p, 1), p.length > 2 ? p[2] : "", rest(p, 3));
                 case "ask" -> ask(ev, p);
                 case "bk", "bs", "bc", "bm", "bin", "bch", "bo", "bp", "bg", "bi", "bix", "bd", "bdx", "ba", "bb", "bsd", "bdd", "bcd", "bce", "bcf" -> bank.handle(ev, p);
+                case "rc", "rd", "rdx" -> recurring.handle(ev, p);
                 case "noop" -> new CallbackResult(null, false, null, null);
                 default -> CallbackResult.error("這個按鈕已失效，請重新開啟 /menu");
             };
@@ -86,15 +95,20 @@ public class CallbackHandler {
         }
     }
 
-    private CallbackResult adjust(CallbackEvent ev, long id, String expr) {
-        LedgerService.AdjustResult r = ledger.adjust(ev.chatId(), id, Adjustment.parse(expr), ev.fromId());
-        String toast = expr + " ✓　" + Amounts.format(r.before()) + " → " + Amounts.format(r.after());
-        return CallbackResult.edit(toast, views.editDetail(r.entry()));
+    /** p[i] 之後的部分接回原本的 callback data（返回目標），沒有就是 null。 */
+    private static String rest(String[] p, int i) {
+        return p.length > i ? String.join(":", java.util.Arrays.copyOfRange(p, i, p.length)) : null;
     }
 
-    private CallbackResult pay(CallbackEvent ev, long id, boolean paid) {
+    private CallbackResult adjust(CallbackEvent ev, long id, String expr, String back) {
+        LedgerService.AdjustResult r = ledger.adjust(ev.chatId(), id, Adjustment.parse(expr), ev.fromId());
+        String toast = expr + " ✓　" + Amounts.format(r.before()) + " → " + Amounts.format(r.after());
+        return CallbackResult.edit(toast, views.editDetail(r.entry(), back));
+    }
+
+    private CallbackResult pay(CallbackEvent ev, long id, boolean paid, String back) {
         var e = ledger.setPaid(ev.chatId(), id, paid, ev.fromId());
-        return CallbackResult.edit(paid ? "已標記為已轉帳 ✅" : "已改回未轉帳 ❌", views.entryDetail(e));
+        return CallbackResult.edit(paid ? "已標記為已轉帳 ✅" : "已改回未轉帳 ❌", views.entryDetail(e, back));
     }
 
     private CallbackResult ask(CallbackEvent ev, String[] p) {
@@ -111,6 +125,7 @@ public class CallbackHandler {
                 yield CallbackResult.send(views.setPrompt(ev.chatId(), num(p, 2), mention));
             }
             case "card", "inst", "chg", "ei" -> CallbackResult.send(bank.prompt(ev, p, mention));
+            case "rec", "re" -> CallbackResult.send(recurring.prompt(ev, p, mention));
             default -> CallbackResult.error("這個按鈕已失效，請重新開啟 /menu");
         };
     }

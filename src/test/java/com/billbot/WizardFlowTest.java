@@ -236,7 +236,7 @@ class WizardFlowTest {
         // 依繳費期限排序，沒期限的最後
         assertThat(t.indexOf("先到期")).isLessThan(t.indexOf("&lt;b&gt;晚"));
         assertThat(t.indexOf("&lt;b&gt;晚")).isLessThan(t.indexOf("沒期限"));
-        assertThat(list.keyboard().get(1).get(0).data()).isEqualTo("e:" + sooner.getId());
+        assertThat(list.keyboard().get(1).get(0).data()).isEqualTo("e:" + sooner.getId() + ":st:u:0");
         // 使用者輸入的內容會被跳脫，不會被當成 HTML
         assertThat(t).contains("&lt;b&gt;晚&lt;/b&gt; &amp; 早").doesNotContain("<b><b>");
         // 按鈕文字是純文字，不跳脫
