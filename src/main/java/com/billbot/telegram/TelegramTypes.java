@@ -54,7 +54,7 @@ public final class TelegramTypes {
     public static List<BotCommand> commands() {
         return List.of(
                 new BotCommand("menu", "開啟按鈕選單"),
-                new BotCommand("add", "記一筆（引導）；快速：/add 1000 午餐"),
+                new BotCommand("add", "新增單筆支付；快速：/add 1000 午餐"),
                 new BotCommand("list", "列出未轉帳項目：/list @某人"),
                 new BotCommand("total", "未轉帳/已轉帳合計：/total @某人"),
                 new BotCommand("all", "群組每個人的合計"),

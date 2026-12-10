@@ -31,8 +31,8 @@ public class CommandHandler {
             輸入 /menu 開啟按鈕選單，用按鈕就能記帳、查詢、增減金額。
 
             也可以直接打指令：
-            /add — 引導記一筆（月份 → 項目 → 金額 → 繳費期限）
-            /add 金額 [項目] — 快速記一筆（本月、不設期限），例：/add 1000 午餐
+            /add — 新增單筆支付（月份 → 項目 → 金額 → 繳費期限），例：房租、房貸
+            /add 金額 [項目] — 快速新增（本月、不設期限），例：/add 1000 午餐
             /list [@某人] — 列出未轉帳項目（不填就是自己；也可以回覆某人的訊息再打 /list）
             /total [@某人] — 未轉帳 / 已轉帳合計
             /all — 總覽（群組每個人的合計）
@@ -41,7 +41,7 @@ public class CommandHandler {
             /unpaid 編號 — 改回未轉帳 ❌
             /del 編號 — 刪除
             /history 編號 — 查看修改紀錄
-            /card — 💳 信用卡帳單：設定信用卡的結帳日與繳費期限，記錄分期與每月新增消費
+            /card — ⚙️ 設定信用卡的結帳日與繳費期限（分期、當月消費、出帳在首頁點卡片）
             """;
 
     private static final Pattern ADJUST_PROMPT = Pattern.compile("^✏️ #(\\d+) " + Views.ADJUST_PROMPT);
@@ -98,7 +98,7 @@ public class CommandHandler {
                 case "list" -> views.ownerList(msg.chatId(), resolveTarget(msg, args), msg.fromId(), false, 0);
                 case "total" -> total(msg, args);
                 case "all" -> views.overview(msg.chatId(), msg.fromId());
-                case "card", "bank" -> bank.cards(msg.chatId(), msg.fromId());
+                case "card", "bank" -> bank.cards(msg.chatId(), null);
                 case "edit" -> edit(msg, args);
                 case "paid" -> paid(msg, requireId(args, "/paid 編號"), true);
                 case "unpaid" -> paid(msg, requireId(args, "/unpaid 編號"), false);

@@ -10,9 +10,9 @@ import org.springframework.stereotype.Component;
  * 處理按鈕。callback data 格式（Telegram 限制 64 bytes）：
  *
  * <pre>
- * menu                   首頁（上個月 / 這個月 / 下個月、記一筆、設定）
- * mo:{yyyyMM}            某個月份的帳單
- * cfg                    設定
+ * menu                   首頁（上個月 / 這個月 / 下個月剩餘應繳、信用卡、總覽、設定、新增單筆支付）
+ * cfg                    設定（信用卡，見 {@link BankHandler}）
+ * ov                     總覽
  * me                     按的人自己的未轉帳項目
  * sum                    總覽（舊的群組合計按鈕）
  * st:{u|p}:{page}        群組所有未轉帳(u) / 已轉帳(p) 項目
@@ -27,7 +27,7 @@ import org.springframework.stereotype.Component;
  * ask:add                開始「記一筆」引導流程（見 {@link AddWizard}）
  * w:{draftId}:...        「記一筆」引導流程的按鈕
  * ask:adj:{id} | ask:set:{id}   送出需要打字回覆的提示
- * bk / bc / bg / bi / bix / bd / bdx / ba / bb / bsd / bdd / bcd / bce / bcf、ask:card / inst / chg   信用卡帳單（見 {@link BankHandler}）
+ * bk / bs / bc / bin / bch / bo / bp / bg / bi / bix / bd / bdx / ba / bb / bsd / bdd / bcd / bce / bcf、ask:card / inst / chg / ei   信用卡（見 {@link BankHandler}）
  * noop              不做事（頁碼按鈕）
  * </pre>
  */
@@ -53,17 +53,8 @@ public class CallbackHandler {
         try {
             return switch (p[0]) {
                 case "menu" -> CallbackResult.edit(views.menu(chat, ev.fromId()));
-                case "mo" -> CallbackResult.edit(views.monthView(chat, ev.fromId(), month(p, 1)));
-                case "cfg" -> CallbackResult.edit(views.settings());
+                case "cfg" -> CallbackResult.edit(bank.cards(chat, null));
                 case "ov" -> CallbackResult.edit(views.overview(chat, ev.fromId()));
-                case "mt" -> CallbackResult.edit(views.monthTotal(chat, ev.fromId(), month(p, 1)));
-                case "mp" -> CallbackResult.edit(views.monthPay(chat, ev.fromId(), month(p, 1)));
-                case "mx" -> {
-                    boolean toPaid = num(p, 2) == 1;
-                    var e = ledger.setPaid(chat, num(p, 1), toPaid, ev.fromId());
-                    yield CallbackResult.edit((toPaid ? "✅ 已轉帳：" : "❌ 改回未轉帳：") + java.util.Objects.toString(e.getNote(), "-"),
-                            views.monthPay(chat, ev.fromId(), month(p, 3)));
-                }
                 case "w" -> wizard.handle(ev);
                 case "me" -> CallbackResult.edit(views.ownerList(chat, ev.fromId(), ev.fromId(), false, 0));
                 case "st" -> CallbackResult.edit(views.statusList(chat, ev.fromId(), paid(p, 1), (int) num(p, 2)));
@@ -84,7 +75,7 @@ public class CallbackHandler {
                 case "dc" -> CallbackResult.edit("已刪除", views.deleted(ledger.delete(chat, num(p, 1), ev.fromId())));
                 case "a" -> adjust(ev, num(p, 1), p.length > 2 ? p[2] : "");
                 case "ask" -> ask(ev, p);
-                case "bk", "bc", "bin", "bm", "bp", "bg", "bi", "bix", "bd", "bdx", "ba", "bb", "bsd", "bdd", "bcd", "bce", "bcf", "bv" -> bank.handle(ev, p);
+                case "bk", "bs", "bc", "bm", "bin", "bch", "bo", "bp", "bg", "bi", "bix", "bd", "bdx", "ba", "bb", "bsd", "bdd", "bcd", "bce", "bcf" -> bank.handle(ev, p);
                 case "noop" -> new CallbackResult(null, false, null, null);
                 default -> CallbackResult.error("這個按鈕已失效，請重新開啟 /menu");
             };
@@ -117,7 +108,7 @@ public class CallbackHandler {
                 ledger.findEditable(ev.chatId(), num(p, 2), ev.fromId());
                 yield CallbackResult.send(views.setPrompt(ev.chatId(), num(p, 2), mention));
             }
-            case "card", "inst", "chg", "bill" -> CallbackResult.send(bank.prompt(ev, p, mention));
+            case "card", "inst", "chg", "ei" -> CallbackResult.send(bank.prompt(ev, p, mention));
             default -> CallbackResult.error("這個按鈕已失效，請重新開啟 /menu");
         };
     }

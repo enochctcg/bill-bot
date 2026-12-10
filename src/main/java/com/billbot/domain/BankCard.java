@@ -71,10 +71,6 @@ public class BankCard {
         this.publicCard = publicCard;
     }
 
-    /** viewerId 能不能看這張卡的明細。 */
-    public boolean viewableBy(long viewerId) {
-        return publicCard || ownerId == viewerId;
-    }
 
     public void setDays(int statementDay, int dueDay) {
         this.statementDay = statementDay;

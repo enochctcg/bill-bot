@@ -85,16 +85,13 @@ class ButtonFlowTest {
         Reply menu = say(ALICE, "/menu");
         java.time.YearMonth now = java.time.YearMonth.now(java.time.ZoneId.of("Asia/Taipei"));
         java.time.format.DateTimeFormatter f = java.time.format.DateTimeFormatter.ofPattern("yyyyMM");
-        // 還沒有信用卡：首頁只有新增信用卡與總覽
-        assertThat(data(menu)).containsExactly("ba", "ov");
-        assertThat(menu.text()).startsWith("〔A1〕📒 <b>記帳首頁</b>").contains("群組裡還沒有信用卡");
-        // 設定裡放原本的清單入口
-        assertThat(data(press(ALICE, "cfg").edit())).contains("bk", "mo:" + now.format(f), "st:u:0", "st:p:0", "me", "mem:0", "menu").doesNotContain("sum");
-        // 月份帳單：本月記一筆後會出現在當月
+        // 還沒有信用卡：首頁是三個月剩餘應繳 + 總覽、設定、新增單筆支付
+        assertThat(data(menu)).containsExactly("ov", "cfg", "ask:add");
+        assertThat(menu.text()).startsWith("〔A1〕📒 <b>記帳首頁</b>").contains("還沒有信用卡");
+        // 設定 = 信用卡設定
+        assertThat(press(ALICE, "cfg").edit().text()).startsWith("〔D1〕⚙️ <b>設定</b>｜信用卡");
         reply(ALICE, "500 房租", "➕ 記一筆\n@alice 請「回覆這則訊息」輸入金額與備註，例：1000 午餐");
-        Reply month = press(ALICE, "mo:" + now.format(f)).edit();
-        assertThat(month.text()).contains("📅 <b>" + now.format(java.time.format.DateTimeFormatter.ofPattern("yyyy/MM")) + " 帳單</b>", "房租", "<b>500</b>");
-        assertThat(data(month)).contains("mo:" + now.minusMonths(1).format(f), "mo:" + now.plusMonths(1).format(f), "ask:add", "menu");
+        assertThat(say(ALICE, "/menu").text()).contains("📍 " + now.format(java.time.format.DateTimeFormatter.ofPattern("yyyy/MM")) + "　<b>500</b>");
         assertThat(say(ALICE, "/start").text()).isEqualTo(say(ALICE, "/menu").text());
 
         // 📊 總覽（整合群組合計）：每個人的未轉帳 / 已轉帳與總計，大家看到的一樣

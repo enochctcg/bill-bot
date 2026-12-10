@@ -103,6 +103,20 @@ public class CardItem {
         return getStartMonth().plusMonths(totalPeriods - 1L);
     }
 
+    /** 修改分期：month 這期帳單是第 currentPeriod 期。 */
+    public void updateInstallment(String note, BigDecimal perPeriod, int totalPeriods, int currentPeriod, YearMonth month) {
+        this.note = note;
+        this.amount = perPeriod;
+        this.totalPeriods = totalPeriods;
+        this.startMonth = month.minusMonths(currentPeriod - 1L).atDay(1);
+    }
+
+    /** 修改消費的金額與說明。 */
+    public void updateCharge(String note, BigDecimal amount) {
+        this.note = note;
+        this.amount = amount;
+    }
+
     public void markDeleted() {
         this.deleted = true;
     }

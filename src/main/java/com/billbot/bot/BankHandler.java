@@ -26,16 +26,20 @@ import static com.billbot.bot.Views.btn;
 import static com.billbot.bot.Views.home;
 
 /**
- * 「💳 信用卡帳單」：設定信用卡（結帳日、繳費期限），記錄分期與每期新增消費。
+ * 「💳 信用卡」：群組共用的信用卡，記錄分期與每月新增消費，出帳與轉帳。
  *
  * <p>按鈕 callback data：
  * <pre>
- * bk                       信用卡列表：自己的卡 + 其他成員公開的卡
- * bc:{cardId}[:{yyyyMM}]   某張卡某期帳單（不填月份 = 目前這期）
- * bg:{cardId}:{yyyyMM}[:{u|l}]  產生 / 更新該期帳單；u / l 表示從群組 / 個人未轉帳清單按的，產生後回到清單
+ * bk                       ⚙️ 設定：信用卡列表（D1）
+ * bs:{cardId}              某張卡的設定：修改日期、刪除（D11）
+ * bc:{cardId}[:{yyyyMM}]   某張卡某期帳單（D2，不填月份 = 目前這期）；舊的 bm 也到這裡
+ * bin:{cardId}:{yyyyMM}    調整分期（D10）
+ * bch:{cardId}:{yyyyMM}    新增當月消費（D12）
+ * bo:{cardId}:{yyyyMM}:{1|0}   出帳 / 取消出帳
+ * bp:{cardId}:{yyyyMM}:{1|0}   已轉帳 / 改回未轉帳（還沒出帳的先出帳）
+ * bg:{cardId}:{yyyyMM}[:{u|l}] 出帳；u / l 表示從群組 / 個人未轉帳清單按的，出帳後回到清單
  * bi:{itemId}:{yyyyMM}     刪除分期 / 消費的確認；bix:... 確定刪除
  * bd:{cardId}              刪除信用卡的確認；bdx:{cardId} 確定刪除
- * bv:{cardId}:{1|0}[:k]   設為公開 / 不公開（不公開時其他成員看不到明細與提醒）；k = 從列表按的，回到列表
  * ba                       新增信用卡：選銀行
  * bb:{owner}:{key}         選結帳日（key = i{預設銀行序號} 或 c{自行輸入的名稱}）
  * bsd:{owner}:{key}:{結帳日}          選繳費期限
@@ -43,7 +47,7 @@ import static com.billbot.bot.Views.home;
  * bcd:{cardId}             修改日期：選結帳日；bce:{cardId}:{結帳日} 選繳費期限；bcf:{cardId}:{結帳日}:{期限} 儲存
  * ask:card                 新增信用卡：自行輸入銀行名稱（打字回覆）
  * ask:inst:{cardId}:{yyyyMM} / ask:chg:{cardId}:{yyyyMM}   新增分期 / 新增消費（打字回覆）
- * ask:bill:{cardId}:{yyyyMM}   記總帳並直接出帳單（打字回覆）
+ * ask:ei:{itemId}:{yyyyMM}     修改分期 / 消費（打字回覆）
  * </pre>
  */
 @Component
@@ -51,7 +55,8 @@ public class BankHandler {
 
     static final String CARD_PROMPT = "💳 新增信用卡";
     private static final Pattern INST_PROMPT = Pattern.compile("^💳 #(\\d+) (\\d{4})/(\\d{2}) 新增分期");
-    private static final Pattern CHARGE_PROMPT = Pattern.compile("^💳 #(\\d+) (\\d{4})/(\\d{2}) (新增單筆消費|新增消費|記總帳並出帳|記總帳)");
+    private static final Pattern CHARGE_PROMPT = Pattern.compile("^💳 #(\\d+) (\\d{4})/(\\d{2}) (新增當月消費|新增單筆消費|新增消費|記總帳並出帳|記總帳)");
+    private static final Pattern EDIT_PROMPT = Pattern.compile("^💳 項目#(\\d+) (\\d{4})/(\\d{2}) 修改(分期|消費)");
     private static final Pattern INTEGER = Pattern.compile("\\d{1,3}");
 
     /** 新增信用卡時的預設銀行按鈕。 */
@@ -63,8 +68,7 @@ public class BankHandler {
 
     private static final DateTimeFormatter YYYYMM = DateTimeFormatter.ofPattern("yyyyMM");
     private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("yyyy/MM");
-    /** D2 區塊之間的分隔線。 */
-    private static final String SECTION = "━━━━━━━━━━━━";
+    private static final String SECTION = Views.SECTION;
 
     private final BankService bank;
     private final LedgerService ledger;
@@ -80,71 +84,69 @@ public class BankHandler {
 
     public CallbackResult handle(CallbackEvent ev, String[] p) {
         long chat = ev.chatId();
+        long user = ev.fromId();
         return switch (p[0]) {
-            case "bk" -> CallbackResult.edit(cards(chat, ev.fromId()));
-            case "bc" -> {
-                BankCard c = bank.viewable(chat, num(p, 1), ev.fromId());
+            case "bk" -> CallbackResult.edit(cards(chat, null));
+            case "bs" -> CallbackResult.edit(cardSettings(bank.card(chat, num(p, 1)), null));
+            case "bc", "bm" -> {
+                BankCard c = bank.card(chat, num(p, 1));
                 yield CallbackResult.edit(statement(c, p.length > 2 ? month(p[2]) : openMonth(c), null));
             }
-            case "bin" -> CallbackResult.edit(installments(bank.viewable(chat, num(p, 1), ev.fromId()), month(p, 2)));
-            case "bm" -> {
-                BankCard c = bank.ownedCard(chat, num(p, 1), ev.fromId());
-                yield CallbackResult.edit(manage(c, p.length > 2 ? month(p[2]) : openMonth(c), null));
+            case "bin" -> CallbackResult.edit(installments(bank.card(chat, num(p, 1)), month(p, 2), null));
+            case "bch" -> CallbackResult.edit(charges(bank.card(chat, num(p, 1)), month(p, 2), null));
+            case "bo" -> {
+                BankCard c = bank.card(chat, num(p, 1));
+                YearMonth m = month(p, 2);
+                if (num(p, 3) == 1) {
+                    BillResult r = bank.generateBill(chat, c.getId(), user, m);
+                    if (r.entry() == null) throw new BotException("這期沒有分期或消費，不用出帳");
+                    yield CallbackResult.edit(billToast(r), statement(c, m, null));
+                }
+                bank.cancelBill(chat, c.getId(), user, m);
+                yield CallbackResult.edit("已取消出帳", statement(c, m, null));
             }
             case "bp" -> {
-                // D2 註記已轉帳 / 未轉帳；還沒產生帳單的先產生（只有卡片本人能產生）
-                BankCard c = bank.viewable(chat, num(p, 1), ev.fromId());
+                BankCard c = bank.card(chat, num(p, 1));
                 YearMonth m = month(p, 2);
                 boolean paid = num(p, 3) == 1;
                 Entry bill = bank.statement(c, m).bill().orElse(null);
                 if (bill == null) {
-                    if (!paid) throw new BotException("這期還沒有帳單");
-                    bill = bank.generateBill(chat, c.getId(), ev.fromId(), m).entry();
-                    if (bill == null) throw new BotException("這期還沒有記消費，沒有帳單可以轉帳");
+                    if (!paid) throw new BotException("這期還沒出帳");
+                    bill = bank.generateBill(chat, c.getId(), user, m).entry();
+                    if (bill == null) throw new BotException("這期沒有分期或消費，沒有帳單可以轉帳");
                 }
-                if (bill.isPaid() != paid) ledger.setPaid(chat, bill.getId(), paid, ev.fromId());
+                if (bill.isPaid() != paid) ledger.setPaid(chat, bill.getId(), paid, user);
                 yield CallbackResult.edit(paid ? "✅ 已標記為已轉帳" : "❌ 已改回未轉帳", statement(c, m, null));
             }
             case "bg" -> {
                 YearMonth m = month(p, 2);
-                BillResult r = bank.generateBill(chat, num(p, 1), ev.fromId(), m);
+                BillResult r = bank.generateBill(chat, num(p, 1), user, m);
                 BankCard c = bank.card(chat, num(p, 1));
                 String back = p.length > 3 ? p[3] : "";
-                // 從未轉帳清單按的，產生後回到清單，就能看到這筆帳單
-                if (back.equals("u")) yield CallbackResult.edit(billToast(r), views.statusList(chat, ev.fromId(), false, 0));
-                if (back.equals("m")) yield CallbackResult.edit(billToast(r), views.monthView(chat, ev.fromId(), m));
-                if (back.equals("p")) yield CallbackResult.edit(billToast(r), views.monthPay(chat, ev.fromId(), m));
-                if (back.equals("l")) yield CallbackResult.edit(billToast(r), views.ownerList(chat, c.getOwnerId(), ev.fromId(), false, 0));
-                yield CallbackResult.edit(billToast(r), manage(c, m, r.entry() == null ? null : addedHead(r.entry())));
+                // 從未轉帳清單按的，出帳後回到清單，就能看到這筆帳單
+                if (back.equals("u")) yield CallbackResult.edit(billToast(r), views.statusList(chat, user, false, 0));
+                if (back.equals("l")) yield CallbackResult.edit(billToast(r), views.ownerList(chat, c.getOwnerId(), user, false, 0));
+                yield CallbackResult.edit(billToast(r), statement(c, m, null));
             }
-            case "bi" -> CallbackResult.edit(itemConfirm(chat, num(p, 1), month(p, 2), ev.fromId()));
+            case "bi" -> CallbackResult.edit(itemConfirm(chat, num(p, 1), month(p, 2)));
             case "bix" -> {
-                CardItem item = bank.deleteItem(chat, num(p, 1), ev.fromId());
+                CardItem item = bank.deleteItem(chat, num(p, 1), user);
                 BankCard c = bank.card(chat, item.getCardId());
-                yield CallbackResult.edit("已刪除", manage(c, month(p, 2), "🗑 已刪除：" + itemLabel(item, month(p, 2))));
-            }
-            case "bv" -> {
-                boolean pub = num(p, 2) == 1;
-                BankCard c = bank.setPublic(chat, num(p, 1), ev.fromId(), pub);
-                String toast = (pub ? "🔓 " : "🔒 ") + c.getName() + (pub ? " 已設為公開" : " 已設為不公開");
-                // 從信用卡列表按的就回到列表
-                if (p.length > 3 && p[3].equals("k")) yield CallbackResult.edit(toast, cards(chat, ev.fromId()));
-                yield CallbackResult.edit(toast, manage(c, openMonth(c),
-                        pub ? "🔓 已設為公開：群組成員可以查看這張卡的明細"
-                                : "🔒 已設為不公開：只有你可以查看這張卡的明細與提醒"));
+                YearMonth m = month(p, 2);
+                String head = "🗑 已刪除：" + itemLabel(item, m);
+                yield CallbackResult.edit("已刪除", item.isInstallment() ? installments(c, m, head) : charges(c, m, head));
             }
             case "bd" -> {
-                BankCard c = bank.ownedCard(chat, num(p, 1), ev.fromId());
+                BankCard c = bank.card(chat, num(p, 1));
                 yield CallbackResult.edit(Reply.withButtons(Reply.page("D7") + "確定要刪除信用卡「" + c.getName() + "」嗎？\n"
-                                + "已產生的帳單會保留在清單裡，分期與消費紀錄不再顯示。",
-                        List.of(List.of(btn("🗑 確定刪除", "bdx:" + c.getId()), btn("取消", "bm:" + c.getId())))));
+                                + "已出帳的帳單會保留在清單裡，分期與消費紀錄不再顯示。",
+                        List.of(List.of(btn("🗑 確定刪除", "bdx:" + c.getId()), btn("取消", "bs:" + c.getId())))));
             }
             case "bdx" -> {
-                BankCard c = bank.deleteCard(chat, num(p, 1), ev.fromId());
-                yield CallbackResult.edit("已刪除", Reply.withButtons(Reply.page("D8") + "🗑 已刪除信用卡「" + c.getName() + "」",
-                        List.of(List.of(btn("💳 信用卡列表", "bk"), home()))));
+                BankCard c = bank.deleteCard(chat, num(p, 1), user);
+                yield CallbackResult.edit("已刪除", cards(chat, "🗑 已刪除信用卡「" + c.getName() + "」"));
             }
-            case "ba" -> CallbackResult.edit(bankPicker(chat, ev.fromId()));
+            case "ba" -> CallbackResult.edit(bankPicker(chat, user));
             case "bb" -> {
                 long owner = flowOwner(ev, p);
                 String key = key(p, 2);
@@ -158,32 +160,31 @@ public class BankHandler {
             case "bdd" -> {
                 long owner = flowOwner(ev, p);
                 BankCard c = bank.addCard(chat, owner, nameOf(key(p, 2)), day(p, 3), day(p, 4));
-                yield CallbackResult.edit("已新增", manage(c, openMonth(c), "✅ 已新增信用卡「" + c.getName() + "」"));
+                yield CallbackResult.edit("已新增", cards(chat, "✅ 已新增信用卡「" + c.getName() + "」：" + daysText(c)));
             }
             case "bcd" -> {
-                BankCard c = bank.ownedCard(chat, num(p, 1), ev.fromId());
+                BankCard c = bank.card(chat, num(p, 1));
                 yield CallbackResult.edit(Reply.withButtons(Reply.page("D6") + editHeader(c) + "① 請選擇新的結帳日（每月幾號）",
                         dayGrid("bce:" + c.getId() + ":", 0, c.getStatementDay(),
-                                List.of(btn("✖️ 取消", "bm:" + c.getId())))));
+                                List.of(btn("✖️ 取消", "bs:" + c.getId())))));
             }
             case "bce" -> {
-                BankCard c = bank.ownedCard(chat, num(p, 1), ev.fromId());
+                BankCard c = bank.card(chat, num(p, 1));
                 int sd = day(p, 2);
                 yield CallbackResult.edit(Reply.withButtons(Reply.page("D6") + editHeader(c) + "✔ 結帳日：每月 " + sd + " 號\n"
                                 + "② 請選擇新的繳費期限（每月幾號）\n比結帳日早的日期，會算在結帳的下個月",
                         dayGrid("bcf:" + c.getId() + ":" + sd + ":", sd, c.getDueDay(),
-                                List.of(btn("⬅️ 上一步", "bcd:" + c.getId()), btn("✖️ 取消", "bm:" + c.getId())))));
+                                List.of(btn("⬅️ 上一步", "bcd:" + c.getId()), btn("✖️ 取消", "bs:" + c.getId())))));
             }
             case "bcf" -> {
-                BankCard c = bank.setDays(chat, num(p, 1), ev.fromId(), day(p, 2), day(p, 3));
-                yield CallbackResult.edit("已儲存", manage(c, openMonth(c), "✅ 已改為" + daysText(c)
-                        + "（已產生的帳單期限不會變）"));
+                BankCard c = bank.setDays(chat, num(p, 1), user, day(p, 2), day(p, 3));
+                yield CallbackResult.edit("已儲存", cardSettings(c, "✅ 已改為" + daysText(c) + "（已出帳的帳單期限不會變）"));
             }
             default -> CallbackResult.error("這個按鈕已失效，請重新開啟 /menu");
         };
     }
 
-    /** ask:card / ask:inst / ask:chg / ask:cday：送出需要打字回覆的提示。 */
+    /** ask:card / ask:inst / ask:chg / ask:ei：送出需要打字回覆的提示。 */
     public Reply prompt(CallbackEvent ev, String[] p, String mention) {
         String who = mention == null ? "" : mention + " ";
         boolean selective = mention != null;
@@ -191,25 +192,34 @@ public class BankHandler {
             case "card" -> Reply.prompt(CARD_PROMPT + "\n" + who
                     + "請「回覆這則訊息」輸入銀行名稱（" + MAX_CUSTOM_NAME + " 字以內），例：渣打", "渣打", selective);
             case "inst" -> {
-                BankCard c = bank.ownedCard(ev.chatId(), num(p, 2), ev.fromId());
+                BankCard c = bank.card(ev.chatId(), num(p, 2));
                 String m = MONTH.format(month(p, 3));
                 yield Reply.prompt("💳 #" + c.getId() + " " + m + " 新增分期\n" + who
                         + c.getName() + "：請「回覆這則訊息」輸入：項目 每期金額 總期數 目前第幾期\n"
                         + "例：iPhone 2000 12 3（" + m + " 帳單是第 3 期）", "iPhone 2000 12 3", selective);
             }
             case "chg" -> {
-                BankCard c = bank.ownedCard(ev.chatId(), num(p, 2), ev.fromId());
+                BankCard c = bank.card(ev.chatId(), num(p, 2));
                 String m = MONTH.format(month(p, 3));
-                yield Reply.prompt("💳 #" + c.getId() + " " + m + " 新增單筆消費\n" + who
+                yield Reply.prompt("💳 #" + c.getId() + " " + m + " 新增當月消費\n" + who
                         + c.getName() + " " + m + " 帳單：請「回覆這則訊息」輸入消費金額（可加說明）\n"
-                        + "例：1200 全聯 或 32000 帳單總額", "1200 全聯", selective);
+                        + "例：1200 全聯", "1200 全聯", selective);
             }
-            case "bill" -> {
-                BankCard c = bank.ownedCard(ev.chatId(), num(p, 2), ev.fromId());
-                String m = MONTH.format(month(p, 3));
-                yield Reply.prompt("💳 #" + c.getId() + " " + m + " 記總帳並出帳\n" + who
-                        + c.getName() + " " + m + " 出帳單：請「回覆這則訊息」輸入本期總帳金額（可加說明），送出後直接產生帳單\n"
-                        + "例：32000 或 32000 帳單總額", "32000", selective);
+            case "ei" -> {
+                CardItem i = bank.item(ev.chatId(), num(p, 2));
+                BankCard c = bank.card(ev.chatId(), i.getCardId());
+                YearMonth month = month(p, 3);
+                String m = MONTH.format(month);
+                if (i.isInstallment()) {
+                    String now = noteOf(i).replace(" ", "") + " " + plain(i.getAmount()) + " " + i.getTotalPeriods() + " " + i.periodIn(month);
+                    yield Reply.prompt("💳 項目#" + i.getId() + " " + m + " 修改分期\n" + who
+                            + c.getName() + "「" + noteOf(i) + "」目前：" + now + "\n"
+                            + "請「回覆這則訊息」輸入：項目 每期金額 總期數 目前第幾期（" + m + " 帳單是第幾期）", now, selective);
+                }
+                String now = plain(i.getAmount()) + (i.getNote() == null ? "" : " " + i.getNote());
+                yield Reply.prompt("💳 項目#" + i.getId() + " " + m + " 修改消費\n" + who
+                        + c.getName() + "「" + noteOf(i) + "」目前：" + now + "\n"
+                        + "請「回覆這則訊息」輸入：金額 說明，例：1200 全聯", now, selective);
             }
             default -> throw new BotException("這個按鈕已失效，請重新開啟 /menu");
         };
@@ -229,12 +239,12 @@ public class BankHandler {
             if (t.length >= 3 && INTEGER.matcher(t[t.length - 1]).matches() && INTEGER.matcher(t[t.length - 2]).matches()) {
                 BankCard c = bank.addCard(chat, user, join(t, 0, t.length - 2),
                         integer(t[t.length - 2], "結帳日"), integer(t[t.length - 1], "繳費期限"));
-                return Optional.of(manage(c, openMonth(c), "✅ 已新增信用卡「" + c.getName() + "」"));
+                return Optional.of(cards(chat, "✅ 已新增信用卡「" + c.getName() + "」：" + daysText(c)));
             }
             String name = input.replace(":", "").trim();
             if (name.isEmpty()) throw new BotException("請輸入銀行名稱，例：渣打");
             if (name.length() > MAX_CUSTOM_NAME) throw new BotException("銀行名稱請在 " + MAX_CUSTOM_NAME + " 個字以內");
-            checkNotOwned(chat, user, name);
+            checkNotExists(chat, name);
             return Optional.of(statementDayPicker(user, "c" + name));
         }
         Matcher m = INST_PROMPT.matcher(promptText);
@@ -245,7 +255,7 @@ public class BankHandler {
             CardItem item = bank.addInstallment(chat, Long.parseLong(m.group(1)), user, join(t, 0, n - 3),
                     Amounts.parsePositive(t[n - 3]), integer(t[n - 2], "總期數"), integer(t[n - 1], "目前期數"), month);
             BankCard c = bank.card(chat, item.getCardId());
-            return Optional.of(manage(c, month, "✅ 已新增分期：" + itemLabel(item, month)));
+            return Optional.of(installments(c, month, "✅ 已新增分期：" + itemLabel(item, month)));
         }
         m = CHARGE_PROMPT.matcher(promptText);
         if (m.find()) {
@@ -254,160 +264,165 @@ public class BankHandler {
             CardItem item = bank.addCharge(chat, Long.parseLong(m.group(1)), user,
                     parts.length > 1 ? parts[1] : null, Amounts.parsePositive(parts[0]), month);
             BankCard c = bank.card(chat, item.getCardId());
-            if (m.group(4).equals("記總帳並出帳")) {
-                BillResult r = bank.generateBill(chat, c.getId(), user, month);
-                return Optional.of(manage(c, month, "✅ 已記總帳：" + itemLabel(item, month)
-                        + (r.entry() == null ? "" : "\n" + addedHead(r.entry()))));
+            return Optional.of(charges(c, month, "✅ 已新增當月消費：" + itemLabel(item, month)));
+        }
+        m = EDIT_PROMPT.matcher(promptText);
+        if (m.find()) {
+            long itemId = Long.parseLong(m.group(1));
+            YearMonth month = YearMonth.of(Integer.parseInt(m.group(2)), Integer.parseInt(m.group(3)));
+            if (m.group(4).equals("分期")) {
+                String[] t = tokens(input, 4, "項目 每期金額 總期數 目前第幾期，例：iPhone 2000 12 3");
+                int n = t.length;
+                CardItem item = bank.updateInstallment(chat, itemId, user, join(t, 0, n - 3),
+                        Amounts.parsePositive(t[n - 3]), integer(t[n - 2], "總期數"), integer(t[n - 1], "目前期數"), month);
+                return Optional.of(installments(bank.card(chat, item.getCardId()), month, "✏️ 已修改分期：" + itemLabel(item, month)));
             }
-            return Optional.of(manage(c, month, "✅ 已新增單筆消費：" + itemLabel(item, month)));
+            String[] parts = input.split("\\s+", 2);
+            CardItem item = bank.updateCharge(chat, itemId, user, parts.length > 1 ? parts[1] : null, Amounts.parsePositive(parts[0]));
+            return Optional.of(charges(bank.card(chat, item.getCardId()), month, "✏️ 已修改消費：" + itemLabel(item, month)));
         }
         return Optional.empty();
     }
 
     // ---- 畫面 ----
 
-    /** 某人的信用卡列表。 */
-    /**
-     * 群組的信用卡列表：自己的卡（含不公開）+ 其他成員公開的卡。
-     * 每張卡一顆按鈕「PSE Enoch 中信 2026/12 帳單 0 有分期」；自己的卡在下方有公開 / 不公開切換。
-     */
-    public Reply cards(long chatId, long viewerId) {
-        List<BankCard> cards = bank.visibleCards(chatId, viewerId);
-        List<List<Button>> kb = new ArrayList<>();
-        StringBuilder sb = new StringBuilder("💳 信用卡\n");
-        if (cards.isEmpty()) {
-            sb.append("\n還沒有設定信用卡，按「➕ 新增信用卡」開始。\n設定好結帳日與繳費期限後，就能記錄每期總帳與分期，結帳後自動產生帳單。");
-        }
-        boolean hasMine = false;
+    /** D1 ⚙️ 設定：群組的信用卡（結帳日、繳費期限），點卡片修改，下方新增。 */
+    public Reply cards(long chatId, String head) {
+        List<BankCard> cards = bank.allCards(chatId);
+        StringBuilder sb = new StringBuilder();
+        if (head != null) sb.append(Reply.escape(head)).append("\n").append(SECTION).append("\n");
+        sb.append("⚙️ <b>設定</b>｜信用卡\n").append(SECTION);
+        if (cards.isEmpty()) sb.append("\n還沒有設定信用卡，按「➕ 新增信用卡」開始。\n設定好結帳日與繳費期限後，就能記錄分期與每月消費。");
         for (BankCard c : cards) {
-            String owner = ledger.memberLabel(chatId, c.getOwnerId());
-            sb.append("\n• ").append(Reply.escape(owner)).append(" <b>").append(Reply.escape(c.getName())).append("</b>｜")
-                    .append(daysText(c));
-            // 帳單按鈕後面接鎖頭：自己的卡按鎖頭切換公開 / 不公開
-            Button bill = btn(cardLabel(c, owner), (c.getOwnerId() == viewerId ? "bm:" : "bc:") + c.getId());
-            if (c.getOwnerId() == viewerId) {
-                hasMine = true;
-                kb.add(List.of(bill, c.isPublicCard()
-                        ? btn("🔓", "bv:" + c.getId() + ":0:k")
-                        : btn("🔒", "bv:" + c.getId() + ":1:k")));
-            } else {
-                kb.add(List.of(bill));
-            }
+            sb.append("\n• <b>").append(Reply.escape(c.getName())).append("</b>｜").append(daysText(c));
         }
-        if (hasMine) sb.append("\n\n🔓 公開・🔒 不公開，按鎖頭切換");
+        List<List<Button>> kb = new ArrayList<>();
+        List<Button> row = new ArrayList<>();
+        for (BankCard c : cards) {
+            row.add(btn("⚙️ " + c.getName(), "bs:" + c.getId()));
+            if (row.size() == 2) { kb.add(row); row = new ArrayList<>(); }
+        }
+        if (!row.isEmpty()) kb.add(row);
         kb.add(List.of(btn("➕ 新增信用卡", "ba")));
         kb.add(List.of(home()));
-        return Reply.htmlWithButtons(Reply.page("D1") + sb.toString(), kb);
+        return Reply.htmlWithButtons(Reply.page("D1") + sb, kb);
     }
 
-    /** PSE Enoch 中信 2026/12 帳單 0 有分期 */
-    private String cardLabel(BankCard c, String owner) {
-        YearMonth open = openMonth(c);
-        Statement s = bank.statement(c, open);
-        return owner + " " + c.getName() + " " + MONTH.format(open) + " 帳單 " + Amounts.format(s.total())
-                + (s.installments().isEmpty() ? "" : " 有分期");
+    /** D11 某張卡的設定：結帳日、繳費期限、刪除。 */
+    public Reply cardSettings(BankCard c, String head) {
+        StringBuilder sb = new StringBuilder();
+        if (head != null) sb.append(Reply.escape(head)).append("\n").append(SECTION).append("\n");
+        sb.append("⚙️ <b>").append(Reply.escape(c.getName())).append("</b>\n")
+                .append(daysText(c)).append("\n")
+                .append("新增者：").append(Reply.escape(ledger.memberLabel(c.getChatId(), c.getOwnerId())));
+        return Reply.htmlWithButtons(Reply.page("D11") + sb, List.of(
+                List.of(btn("📅 修改結帳 / 繳費日", "bcd:" + c.getId()), btn("🗑 刪除此卡", "bd:" + c.getId())),
+                List.of(btn("⬅️ 設定", "bk"), home())));
     }
 
-    /** D2 某張卡某期帳單（只看不改）：總額、分期、轉帳狀態。 */
+    /** D2 某張卡某期帳單：剩餘分期明細、當月新增、出帳與轉帳狀態。 */
     public Reply statement(BankCard c, YearMonth month, String head) {
         Statement s = bank.statement(c, month);
         String ym = YYYYMM.format(month);
         StringBuilder sb = new StringBuilder();
         if (head != null) sb.append(Reply.escape(head)).append("\n").append(SECTION).append("\n");
-        sb.append("💳 <b>").append(Reply.escape(c.getName())).append("</b>｜").append(MONTH.format(month)).append(" 帳單 ")
-                .append(c.isPublicCard() ? "🔓" : "🔒").append("\n")
+        sb.append("💳 <b>").append(Reply.escape(c.getName())).append("</b>｜").append(MONTH.format(month)).append(" 帳單\n")
                 .append("📅 結帳 ").append(views.shortDate(c.statementDate(month)))
                 .append("・繳費 ").append(views.shortDate(c.dueDate(month))).append("\n")
-                .append(SECTION).append("\n")
-                .append("🧾 單筆消費 ").append(s.hasCharges() ? "<b>" + Amounts.format(s.total()) + "</b>" : "－").append("\n")
-                .append("📦 本期分期 ").append(s.installments().isEmpty() ? "－" : "<b>" + Amounts.format(s.installmentTotal()) + "</b>");
-        BigDecimal remaining = remainingAfter(s.installments(), month);
-        if (remaining.signum() > 0) sb.append("・未到期 <b>").append(Amounts.format(remaining)).append("</b>");
-        sb.append("\n").append(SECTION).append("\n狀態：").append(payStatus(s));
+                .append(SECTION).append("\n");
+        sb.append("📦 <b>分期</b>");
+        if (s.installments().isEmpty()) sb.append("：無\n");
+        else {
+            sb.append("　本期 <b>").append(Amounts.format(s.installmentTotal())).append("</b>");
+            BigDecimal later = remainingAfter(s.installments(), month);
+            if (later.signum() > 0) sb.append("・未到期 <b>").append(Amounts.format(later)).append("</b>");
+            sb.append("\n");
+            for (CardItem i : s.installments()) sb.append("• ").append(itemHtml(i, month)).append("\n");
+        }
+        sb.append(SECTION).append("\n🧾 <b>當月新增</b>");
+        if (s.charges().isEmpty()) sb.append("：無\n");
+        else {
+            sb.append("　<b>").append(Amounts.format(s.total())).append("</b>\n");
+            for (CardItem i : s.charges()) sb.append("• ").append(itemHtml(i, month)).append("\n");
+        }
+        sb.append(SECTION).append("\n💰 應繳 <b>").append(Amounts.format(s.amount())).append("</b>");
+        s.bill().filter(e -> e.getAmount().compareTo(s.amount()) != 0)
+                .ifPresent(e -> sb.append("（帳單 <b>").append(Amounts.format(e.getAmount())).append("</b>）"));
+        sb.append("\n帳單：").append(billStatus(s)).append("\n繳費：").append(payStatus(s));
 
         List<List<Button>> kb = new ArrayList<>();
-        if (!s.installments().isEmpty()) {
-            kb.add(List.of(btn("📦 分期未到期明細（" + s.installments().size() + "）", "bin:" + c.getId() + ":" + ym)));
+        kb.add(List.of(btn("📦 調整分期（" + s.installments().size() + "）", "bin:" + c.getId() + ":" + ym),
+                btn("🧾 新增當月（" + s.charges().size() + "）", "bch:" + c.getId() + ":" + ym)));
+        if (s.bill().isPresent() || !s.isEmpty()) {
+            boolean billed = s.bill().isPresent();
+            boolean paid = s.bill().map(Entry::isPaid).orElse(false);
+            kb.add(List.of(
+                    billed ? btn("🧾 已出帳", "bo:" + c.getId() + ":" + ym + ":0") : btn("⏳ 未出帳", "bo:" + c.getId() + ":" + ym + ":1"),
+                    paid ? btn(Views.PAID + " 已轉帳", "bp:" + c.getId() + ":" + ym + ":0") : btn(Views.UNPAID + " 未轉帳", "bp:" + c.getId() + ":" + ym + ":1")));
         }
         kb.add(List.of(btn("◀️ " + MONTH.format(month.minusMonths(1)), "bc:" + c.getId() + ":" + YYYYMM.format(month.minusMonths(1))),
                 btn(MONTH.format(month.plusMonths(1)) + " ▶️", "bc:" + c.getId() + ":" + YYYYMM.format(month.plusMonths(1)))));
-        boolean paid = s.bill().map(Entry::isPaid).orElse(false);
-        if (s.bill().isPresent() || s.hasCharges()) {
-            kb.add(List.of(paid ? btn("↩️ 改回未轉帳 " + Views.UNPAID, "bp:" + c.getId() + ":" + ym + ":0")
-                    : btn("標記已轉帳 " + Views.PAID, "bp:" + c.getId() + ":" + ym + ":1")));
-        }
         kb.add(List.of(home()));
         return Reply.htmlWithButtons(Reply.page("D2") + sb.toString().trim(), kb);
     }
 
-    /** D2 的轉帳狀態。 */
-    private static String payStatus(Statement s) {
-        if (s.bill().isPresent()) return s.bill().get().isPaid() ? Views.PAID + " 已轉帳" : Views.UNPAID + " 未轉帳";
-        if (s.hasCharges()) return Views.UNPAID + " 未轉帳（尚未產生帳單）";
-        return s.closed() ? "📭 已出帳・沒有記消費" : "⏳ 未出帳";
+    private static String billStatus(Statement s) {
+        if (s.bill().isPresent()) return "🧾 已出帳";
+        if (s.isEmpty()) return "📭 這期沒有分期或消費";
+        return s.closed() ? "⏳ 未出帳（已過結帳日）" : "⏳ 未出帳";
     }
 
-    /** D11 管理信用卡：新增 / 刪除消費與分期、出帳、修改日期、刪除卡片（只有本人）。 */
-    public Reply manage(BankCard c, YearMonth month, String head) {
+    private static String payStatus(Statement s) {
+        if (s.bill().isPresent()) return s.bill().get().isPaid() ? Views.PAID + " 已轉帳" : Views.UNPAID + " 未轉帳";
+        return s.isEmpty() ? "－" : Views.UNPAID + " 未轉帳";
+    }
+
+    /** D10 調整分期：這期的分期明細，每筆可修改 / 刪除，下方新增。 */
+    public Reply installments(BankCard c, YearMonth month, String head) {
         Statement s = bank.statement(c, month);
         String ym = YYYYMM.format(month);
         StringBuilder sb = new StringBuilder();
         if (head != null) sb.append(Reply.escape(head)).append("\n").append(SECTION).append("\n");
-        sb.append("⚙️ 管理 <b>").append(Reply.escape(c.getName())).append("</b>｜").append(MONTH.format(month)).append(" 帳單 ")
-                .append(c.isPublicCard() ? "🔓" : "🔒").append("\n")
-                .append(daysText(c)).append("\n")
-                .append("狀態：").append(status(s)).append("\n")
+        sb.append("📦 <b>").append(Reply.escape(c.getName())).append("</b>｜").append(MONTH.format(month)).append(" 調整分期\n")
                 .append(SECTION).append("\n");
-        sb.append("🧾 單筆消費").append(s.hasCharges() ? "" : "：尚未記錄").append("\n");
-        for (CardItem i : s.charges()) sb.append("• ").append(itemHtml(i, month)).append("\n");
-        if (s.hasCharges()) sb.append("──────────\n合計：<b>").append(Amounts.format(s.total())).append("</b>\n");
-        sb.append(SECTION).append("\n📦 分期").append(s.installments().isEmpty() ? "：無" : "").append("\n");
-        for (CardItem i : s.installments()) sb.append("• ").append(itemHtml(i, month)).append("\n");
-
-        List<List<Button>> kb = new ArrayList<>();
-        for (CardItem i : s.charges()) kb.add(List.of(btn("🗑 " + shortLabel(i), "bi:" + i.getId() + ":" + ym)));
-        for (CardItem i : s.installments()) kb.add(List.of(btn("🗑 " + shortLabel(i), "bi:" + i.getId() + ":" + ym)));
-        kb.add(List.of(btn("➕ 單筆消費", "ask:chg:" + c.getId() + ":" + ym), btn("➕ 分期", "ask:inst:" + c.getId() + ":" + ym)));
-        kb.add(List.of(btn("◀️ " + MONTH.format(month.minusMonths(1)), "bm:" + c.getId() + ":" + YYYYMM.format(month.minusMonths(1))),
-                btn(MONTH.format(month.plusMonths(1)) + " ▶️", "bm:" + c.getId() + ":" + YYYYMM.format(month.plusMonths(1)))));
-        List<Button> billRow = new ArrayList<>();
-        if (s.bill().isPresent()) {
-            Entry e = s.bill().get();
-            if (!e.isPaid() && e.getAmount().compareTo(s.total()) != 0) billRow.add(btn("🔄 更新帳單", "bg:" + c.getId() + ":" + ym));
-            billRow.add(btn("🧾 查看帳單", "e:" + e.getId()));
-        } else if (s.hasCharges()) {
-            billRow.add(btn("🧾 產生帳單", "bg:" + c.getId() + ":" + ym));
-        } else {
-            // 還沒記消費：輸入總帳後直接出帳單
-            billRow.add(btn("🧾 出帳單", "ask:bill:" + c.getId() + ":" + ym));
-        }
-        kb.add(billRow);
-        kb.add(List.of(btn("⚙️ 修改日期", "bcd:" + c.getId()), btn("🗑 刪除此卡", "bd:" + c.getId())));
-        kb.add(List.of(btn("👁 查看帳單", "bc:" + c.getId() + ":" + ym), btn("💳 信用卡列表", "bk")));
-        return Reply.htmlWithButtons(Reply.page("D11") + sb.toString().trim(), kb);
-    }
-
-    /** D10 分期未到期明細（只看不改）：這期的分期，每筆第幾期、剩幾期、未到期金額。 */
-    public Reply installments(BankCard c, YearMonth month) {
-        Statement s = bank.statement(c, month);
-        String ym = YYYYMM.format(month);
-        StringBuilder sb = new StringBuilder("📦 <b>" + Reply.escape(c.getName()) + "</b>｜" + MONTH.format(month) + " 分期未到期明細\n")
-                .append(SECTION).append("\n");
-        if (s.installments().isEmpty()) sb.append("這期沒有分期\n");
+        if (s.installments().isEmpty()) sb.append("這期沒有分期，按「➕ 新增分期」開始\n");
         for (CardItem i : s.installments()) {
-            int left = i.getTotalPeriods() - i.periodIn(month);
-            sb.append("• ").append(Reply.escape(noteOf(i))).append("　每期 <b>").append(Amounts.format(i.getAmount()))
-                    .append("</b>・第 ").append(i.periodIn(month)).append("/").append(i.getTotalPeriods()).append(" 期\n　")
-                    .append(left == 0 ? "最後一期" : "剩 " + left + " 期・未到期 <b>"
-                            + Amounts.format(i.getAmount().multiply(BigDecimal.valueOf(left))) + "</b>")
-                    .append("・到 ").append(MONTH.format(i.getLastMonth())).append("\n");
+            sb.append("• ").append(itemHtml(i, month)).append("・到 ").append(MONTH.format(i.getLastMonth())).append("\n");
         }
         if (!s.installments().isEmpty()) {
-            sb.append("──────────\n本期分期：<b>").append(Amounts.format(s.installmentTotal())).append("</b>\n")
-                    .append("未到期合計：<b>").append(Amounts.format(remainingAfter(s.installments(), month))).append("</b>");
+            sb.append("──────────\n本期分期 <b>").append(Amounts.format(s.installmentTotal())).append("</b>・未到期 <b>")
+                    .append(Amounts.format(remainingAfter(s.installments(), month))).append("</b>");
         }
-        return Reply.htmlWithButtons(Reply.page("D10") + sb.toString().trim(), List.of(
-                List.of(btn("⬅️ " + c.getName() + " " + MONTH.format(month) + " 帳單", "bc:" + c.getId() + ":" + ym), home())));
+        List<List<Button>> kb = itemButtons(s.installments(), ym);
+        kb.add(List.of(btn("➕ 新增分期", "ask:inst:" + c.getId() + ":" + ym)));
+        kb.add(List.of(btn("⬅️ " + c.getName() + " " + MONTH.format(month) + " 帳單", "bc:" + c.getId() + ":" + ym), home()));
+        return Reply.htmlWithButtons(Reply.page("D10") + sb.toString().trim(), kb);
+    }
+
+    /** D12 新增當月消費：這期的消費，每筆可修改 / 刪除，下方新增。 */
+    public Reply charges(BankCard c, YearMonth month, String head) {
+        Statement s = bank.statement(c, month);
+        String ym = YYYYMM.format(month);
+        StringBuilder sb = new StringBuilder();
+        if (head != null) sb.append(Reply.escape(head)).append("\n").append(SECTION).append("\n");
+        sb.append("🧾 <b>").append(Reply.escape(c.getName())).append("</b>｜").append(MONTH.format(month)).append(" 當月消費\n")
+                .append(SECTION).append("\n");
+        if (s.charges().isEmpty()) sb.append("這期還沒有消費，按「➕ 新增」開始\n");
+        for (CardItem i : s.charges()) sb.append("• ").append(itemHtml(i, month)).append("\n");
+        if (!s.charges().isEmpty()) sb.append("──────────\n合計 <b>").append(Amounts.format(s.total())).append("</b>");
+        List<List<Button>> kb = itemButtons(s.charges(), ym);
+        kb.add(List.of(btn("➕ 新增", "ask:chg:" + c.getId() + ":" + ym)));
+        kb.add(List.of(btn("⬅️ " + c.getName() + " " + MONTH.format(month) + " 帳單", "bc:" + c.getId() + ":" + ym), home()));
+        return Reply.htmlWithButtons(Reply.page("D12") + sb.toString().trim(), kb);
+    }
+
+    /** 每筆一列：[✏️ 修改][🗑]。 */
+    private static List<List<Button>> itemButtons(List<CardItem> list, String ym) {
+        List<List<Button>> kb = new ArrayList<>();
+        for (CardItem i : list) {
+            kb.add(List.of(btn("✏️ " + shortLabel(i), "ask:ei:" + i.getId() + ":" + ym), btn("🗑", "bi:" + i.getId() + ":" + ym)));
+        }
+        return kb;
     }
 
     /** 這期之後還沒到期的分期金額合計。 */
@@ -421,7 +436,7 @@ public class BankHandler {
 
     /** ① 選銀行：預設銀行按鈕（已經有的不顯示）+ 自行輸入。 */
     Reply bankPicker(long chatId, long ownerId) {
-        List<String> owned = bank.cardsOf(chatId, ownerId).stream().map(BankCard::getName).toList();
+        List<String> owned = bank.allCards(chatId).stream().map(BankCard::getName).toList();
         List<List<Button>> kb = new ArrayList<>();
         List<Button> row = new ArrayList<>();
         for (int i = 0; i < BANKS.size(); i++) {
@@ -435,7 +450,7 @@ public class BankHandler {
         if (!row.isEmpty()) kb.add(row);
         kb.add(List.of(btn("✏️ 自行輸入", "ask:card")));
         kb.add(List.of(btn("✖️ 取消", "bk")));
-        return Reply.withButtons(Reply.page("D3") + "💳 新增信用卡（" + ledger.memberLabel(chatId, ownerId) + "）\n① 請選擇銀行：", kb);
+        return Reply.withButtons(Reply.page("D3") + "💳 新增信用卡\n① 請選擇銀行：", kb);
     }
 
     /** ② 選結帳日。 */
@@ -486,9 +501,9 @@ public class BankHandler {
         return owner;
     }
 
-    private void checkNotOwned(long chatId, long ownerId, String name) {
-        if (bank.cardsOf(chatId, ownerId).stream().anyMatch(c -> c.getName().equals(name))) {
-            throw new BotException("你已經有一張叫「" + name + "」的信用卡了");
+    private void checkNotExists(long chatId, String name) {
+        if (bank.allCards(chatId).stream().anyMatch(c -> c.getName().equals(name))) {
+            throw new BotException("群組裡已經有一張叫「" + name + "」的信用卡了");
         }
     }
 
@@ -515,37 +530,20 @@ public class BankHandler {
         return (int) d;
     }
 
-    private Reply itemConfirm(long chatId, long itemId, YearMonth month, long actorId) {
+    private Reply itemConfirm(long chatId, long itemId, YearMonth month) {
         CardItem i = bank.item(chatId, itemId);
-        bank.ownedCard(chatId, i.getCardId(), actorId);
         String what = i.isInstallment()
-                ? "分期「" + itemLabel(i, month) + "」？\n整筆分期都會刪除，不影響帳單金額"
-                : "單筆消費「" + itemLabel(i, month) + "」？\n已產生且未轉帳的帳單金額會跟著更新";
+                ? "分期「" + itemLabel(i, month) + "」？\n整筆分期都會刪除，已出帳未轉帳的帳單金額會跟著更新"
+                : "消費「" + itemLabel(i, month) + "」？\n已出帳未轉帳的帳單金額會跟著更新";
         String ym = YYYYMM.format(month);
+        String back = (i.isInstallment() ? "bin:" : "bch:") + i.getCardId() + ":" + ym;
         return Reply.withButtons(Reply.page("D9") + "確定要刪除" + what,
-                List.of(List.of(btn("🗑 確定刪除", "bix:" + itemId + ":" + ym), btn("取消", "bm:" + i.getCardId() + ":" + ym))));
-    }
-
-    private String status(Statement s) {
-        if (s.bill().isPresent()) {
-            Entry e = s.bill().get();
-            String paid = e.isPaid() ? Views.PAID + " 已轉帳" : Views.UNPAID + " 未轉帳";
-            String diff = !e.isPaid() && e.getAmount().compareTo(s.total()) != 0
-                    ? "・帳單 <b>" + Amounts.format(e.getAmount()) + "</b> 與明細不同" : "";
-            return "🧾 已產生帳單・" + paid + diff;
-        }
-        if (s.closed()) return "📭 已出帳・尚未產生帳單";
-        return "⏳ 未出帳";
-    }
-
-    private String addedHead(Entry e) {
-        return "🧾 已加入未轉帳：" + e.getNote() + " " + Amounts.format(e.getAmount())
-                + "・期限 " + views.shortDate(e.getDueDate());
+                List.of(List.of(btn("🗑 確定刪除", "bix:" + itemId + ":" + ym), btn("取消", back))));
     }
 
     private static String billToast(BillResult r) {
-        if (r.entry() == null) return r.before() == null ? "這期沒有任何項目" : "這期已沒有項目，帳單已刪除";
-        if (r.created()) return "已產生帳單 " + Amounts.format(r.entry().getAmount());
+        if (r.entry() == null) return r.before() == null ? "這期沒有分期或消費" : "這期已沒有項目，帳單已刪除";
+        if (r.created()) return "已出帳 " + Amounts.format(r.entry().getAmount());
         return r.before().compareTo(r.entry().getAmount()) == 0 ? "帳單金額沒有變動"
                 : "已更新帳單 " + Amounts.format(r.before()) + " → " + Amounts.format(r.entry().getAmount());
     }
@@ -566,6 +564,11 @@ public class BankHandler {
                     + (left == 0 ? "・最後一期" : "・剩 " + left + " 期");
         }
         return label;
+    }
+
+    /** 給輸入框預設值用：不含千分位。 */
+    private static String plain(BigDecimal amount) {
+        return amount.stripTrailingZeros().toPlainString();
     }
 
     private static String noteOf(CardItem i) {
