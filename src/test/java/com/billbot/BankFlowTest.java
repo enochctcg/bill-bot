@@ -231,8 +231,11 @@ class BankFlowTest {
         assertThat(home.text()).startsWith("〔A1〕📒 <b>記帳首頁</b>").contains("💰 <b>剩餘應繳</b>",
                 MONTH.format(now.minusMonths(1)) + "　<b>25,000</b>", "📍 " + MONTH.format(now) + "　<b>19,000</b>",
                 MONTH.format(now.plusMonths(1)) + "　<b>0</b>", "還沒有信用卡").doesNotContain("9,999");
-        assertThat(data(home)).containsExactly("ov", "cfg", "ask:add");
-        assertThat(home.keyboard().get(1).get(0).text()).isEqualTo("➕ 新增單筆支付");
+        // 不是 0 的月份才有明細按鈕
+        String prevYm = YYYYMM.format(now.minusMonths(1)), nowYm = YYYYMM.format(now);
+        assertThat(data(home)).containsExactly("rm:" + prevYm, "rm:" + nowYm, "ov", "cfg", "ask:add");
+        assertThat(home.keyboard().get(0).get(0).text()).isEqualTo("💰 " + MONTH.format(now.minusMonths(1)) + " 剩餘明細　25,000");
+        assertThat(home.keyboard().get(3).get(0).text()).isEqualTo("➕ 新增單筆支付");
 
         // 信用卡：分期每月 1,000（上月起 12 期）+ 本月消費 3,000，依結帳月份算進那個月
         BankCard ctbc = bank.addCard(GROUP, ALICE, "中信", 3, 18);
@@ -242,8 +245,9 @@ class BankFlowTest {
         home = say(BOB, "/menu");
         assertThat(home.text()).contains(MONTH.format(now.minusMonths(1)) + "　<b>26,000</b>",
                 MONTH.format(now) + "　<b>23,000</b>", MONTH.format(now.plusMonths(1)) + "　<b>1,000</b>");
-        assertThat(home.keyboard().get(0)).extracting(Button::text).containsExactly("💳 中信｜剩 6,000", "💳 台新");
-        assertThat(home.keyboard().get(0).get(0).data())
+        assertThat(data(home)).startsWith("rm:" + prevYm, "rm:" + nowYm, "rm:" + YYYYMM.format(now.plusMonths(1)));
+        assertThat(home.keyboard().get(3)).extracting(Button::text).containsExactly("💳 中信｜剩 6,000", "💳 台新");
+        assertThat(home.keyboard().get(3).get(0).data())
                 .isEqualTo("bc:" + ctbc.getId() + ":" + YYYYMM.format(ctbc.openMonth(LocalDate.now(ZoneId.of("Asia/Taipei")))));
 
         // 出帳後改算帳單；轉帳後扣掉
@@ -252,12 +256,38 @@ class BankFlowTest {
         press(ALICE, "bp:" + ctbc.getId() + ":" + YYYYMM.format(now) + ":1");
         home = say(BOB, "/menu");
         assertThat(home.text()).contains(MONTH.format(now) + "　<b>19,000</b>");
-        assertThat(home.keyboard().get(0).get(0).text()).isEqualTo("💳 中信｜剩 2,000");
+        assertThat(home.keyboard().get(3).get(0).text()).isEqualTo("💳 中信｜剩 2,000");
 
         // 更早月份已出帳、還沒轉帳的卡費也算在卡片剩餘
         bank.addCharge(GROUP, ctbc.getId(), ALICE, null, new BigDecimal("700"), now.minusMonths(3));
         bank.generateBill(GROUP, ctbc.getId(), ALICE, now.minusMonths(3));
-        assertThat(say(BOB, "/menu").keyboard().get(0).get(0).text()).isEqualTo("💳 中信｜剩 2,700");
+        assertThat(say(BOB, "/menu").keyboard().get(3).get(0).text()).isEqualTo("💳 中信｜剩 2,700");
+    }
+
+    @Test
+    void remainingMonthButtonOpensDetail() {
+        YearMonth now = YearMonth.now(ZoneId.of("Asia/Taipei"));
+        String ym = YYYYMM.format(now);
+        long rent = ledger.add(GROUP, BOB, new BigDecimal("19000"), "房租", BOB, now.atDay(1), null).getId();
+        long water = ledger.add(GROUP, BOB, new BigDecimal("500"), "水費", BOB, now.atDay(1), null).getId();
+        ledger.setPaid(GROUP, water, true, BOB);
+        BankCard card = bank.addCard(GROUP, ALICE, "中信", 3, 18);
+        bank.addInstallment(GROUP, card.getId(), ALICE, "iPhone", new BigDecimal("1000"), 12, 1, now);
+        bank.addCharge(GROUP, card.getId(), ALICE, "全聯", new BigDecimal("3000"), now);
+
+        Reply detail = press(BOB, "rm:" + ym).edit();
+        assertThat(detail.text()).startsWith("〔A2〕💰 <b>" + MONTH.format(now) + " 剩餘應繳</b>　<b>23,000</b>")
+                .contains("❌ <b>未轉帳</b>｜1 筆", "<b>房租</b>", "⏳ <b>信用卡未出帳</b>", "• <b>中信</b>　應繳 <b>4,000</b>")
+                .doesNotContain("水費");
+        assertThat(data(detail)).containsExactly("e:" + rent, "bc:" + card.getId() + ":" + ym, "menu");
+
+        // 出帳後卡費變成未轉帳項目；全部轉完顯示完成
+        bank.generateBill(GROUP, card.getId(), ALICE, now);
+        Reply billed = press(BOB, "rm:" + ym).edit();
+        assertThat(billed.text()).contains("❌ <b>未轉帳</b>｜2 筆", "中信卡費").doesNotContain("信用卡未出帳");
+        entries.findAll().forEach(e -> { if (!e.isPaid()) ledger.setPaid(GROUP, e.getId(), true, BOB); });
+        assertThat(press(BOB, "rm:" + ym).edit().text()).contains("🎉 這個月都轉完了！");
+        assertThat(data(say(BOB, "/menu"))).doesNotContain("rm:" + ym);
     }
 
     @Test

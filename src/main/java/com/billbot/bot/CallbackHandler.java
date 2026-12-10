@@ -13,6 +13,7 @@ import org.springframework.stereotype.Component;
  * menu                   首頁（上個月 / 這個月 / 下個月剩餘應繳、信用卡、總覽、設定、新增單筆支付）
  * cfg                    設定（信用卡，見 {@link BankHandler}）
  * ov                     總覽
+ * rm:{yyyyMM}            某個月份的剩餘應繳明細
  * me                     按的人自己的未轉帳項目
  * sum                    總覽（舊的群組合計按鈕）
  * st:{u|p}:{page}        群組所有未轉帳(u) / 已轉帳(p) 項目
@@ -54,6 +55,7 @@ public class CallbackHandler {
             return switch (p[0]) {
                 case "menu" -> CallbackResult.edit(views.menu(chat, ev.fromId()));
                 case "cfg" -> CallbackResult.edit(bank.cards(chat, null));
+                case "rm" -> CallbackResult.edit(views.monthRemaining(chat, month(p, 1)));
                 case "ov" -> CallbackResult.edit(views.overview(chat, ev.fromId()));
                 case "w" -> wizard.handle(ev);
                 case "me" -> CallbackResult.edit(views.ownerList(chat, ev.fromId(), ev.fromId(), false, 0));

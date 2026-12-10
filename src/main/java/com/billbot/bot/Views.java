@@ -207,23 +207,21 @@ public class Views {
         YearMonth now = YearMonth.from(today);
         List<YearMonth> months = List.of(now.minusMonths(1), now, now.plusMonths(1));
         List<BankCard> cards = bank.allCards(chatId);
-        List<Entry> unpaid = ledger.listByStatus(chatId, false);
 
         StringBuilder sb = new StringBuilder("📒 <b>記帳首頁</b>\n" + SECTION + "\n💰 <b>剩餘應繳</b>");
+        List<List<Button>> kb = new ArrayList<>();
         for (YearMonth m : months) {
-            // 未轉帳的項目（含已出帳的卡費）+ 信用卡還沒出帳的應繳
-            BigDecimal left = sum(unpaid.stream().filter(e -> monthOf(e).equals(m)).toList());
-            for (BankCard c : cards) {
-                Statement st = bank.statement(c, m);
-                if (st.bill().isEmpty()) left = left.add(st.amount());
-            }
+            BigDecimal left = monthDue(chatId, m).total();
             sb.append("\n").append(m.equals(now) ? "📍 " : "").append(formatMonth(m.atDay(1)))
                     .append("　<b>").append(Amounts.format(left)).append("</b>");
+            // 不是 0 的月份才有按鈕，點進去看明細
+            if (left.signum() > 0) {
+                kb.add(List.of(btn("💰 " + formatMonth(m.atDay(1)) + " 剩餘明細　" + Amounts.format(left), "rm:" + m.format(YYYYMM))));
+            }
         }
         sb.append("\n").append(SECTION).append("\n💳 <b>信用卡</b>　")
                 .append(cards.isEmpty() ? "還沒有信用卡，到 ⚙️ 設定新增" : "👇 點卡片看分期、當月消費與出帳");
 
-        List<List<Button>> kb = new ArrayList<>();
         List<Button> row = new ArrayList<>();
         for (BankCard c : cards) {
             BigDecimal left = bank.remaining(c, months); // 有未轉帳的金額就顯示剩餘
@@ -235,6 +233,49 @@ public class Views {
         kb.add(List.of(btn("📊 總覽", "ov"), btn("⚙️ 設定", "cfg")));
         kb.add(List.of(btn("➕ 新增單筆支付", "ask:add")));
         return Reply.htmlWithButtons(Reply.page("A1") + sb, kb);
+    }
+
+    /** 某個月份的剩餘應繳：未轉帳的項目（含已出帳的卡費）+ 信用卡還沒出帳的應繳。 */
+    private record MonthDue(List<Entry> entries, List<Statement> unbilled) {
+        BigDecimal total() {
+            return sum(entries).add(unbilled.stream().map(Statement::amount).reduce(BigDecimal.ZERO, BigDecimal::add));
+        }
+    }
+
+    private MonthDue monthDue(long chatId, YearMonth month) {
+        List<Entry> unpaid = ledger.listByStatus(chatId, false).stream()
+                .filter(e -> monthOf(e).equals(month)).sorted(BY_DUE).toList();
+        List<Statement> unbilled = bank.allCards(chatId).stream().map(c -> bank.statement(c, month))
+                .filter(st -> st.bill().isEmpty() && st.amount().signum() > 0).toList();
+        return new MonthDue(unpaid, unbilled);
+    }
+
+    /** A2 某個月份的剩餘應繳明細：點項目看詳情，點信用卡到該期帳單出帳。 */
+    public Reply monthRemaining(long chatId, YearMonth month) {
+        MonthDue due = monthDue(chatId, month);
+        String ym = month.format(YYYYMM);
+        StringBuilder sb = new StringBuilder("💰 <b>" + formatMonth(month.atDay(1)) + " 剩餘應繳</b>　<b>"
+                + Amounts.format(due.total()) + "</b>\n" + SECTION);
+        if (due.entries().isEmpty() && due.unbilled().isEmpty()) sb.append("\n🎉 這個月都轉完了！");
+        if (!due.entries().isEmpty()) {
+            sb.append("\n").append(UNPAID).append(" <b>未轉帳</b>｜").append(due.entries().size()).append(" 筆\n");
+            for (Entry e : due.entries()) sb.append("\n").append(card(e)).append("\n");
+        }
+        if (!due.unbilled().isEmpty()) {
+            sb.append("\n").append(SECTION).append("\n⏳ <b>信用卡未出帳</b>");
+            for (Statement st : due.unbilled()) {
+                sb.append("\n• <b>").append(Reply.escape(st.card().getName())).append("</b>　應繳 <b>")
+                        .append(Amounts.format(st.amount())).append("</b>・繳費 ").append(shortDate(st.card().dueDate(month)));
+            }
+        }
+        List<List<Button>> kb = new ArrayList<>();
+        for (Entry e : due.entries()) kb.add(List.of(btn(buttonLabel(e), "e:" + e.getId())));
+        for (Statement st : due.unbilled()) {
+            kb.add(List.of(btn("💳 " + st.card().getName() + " " + formatMonth(month.atDay(1)) + "　" + Amounts.format(st.amount()),
+                    "bc:" + st.card().getId() + ":" + ym)));
+        }
+        kb.add(List.of(btn("⬅️ 首頁", "menu")));
+        return Reply.htmlWithButtons(Reply.page("A2") + sb.toString().trim(), kb);
     }
 
     /** 項目的帳單月份（沒有的看建立時間）。 */
